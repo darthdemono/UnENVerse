@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy: what UnENVerse stores, sends and shares</title>
+  <meta name="description" content="The privacy policy for UnENVerse, Unv and UnvServer: where your data lives, what leaves your machine and when, what the website logs, and how to delete everything.">
+  <link rel="canonical" href="{{SITE_URL}}/privacy/">
+  <link rel="icon" href="/assets/app-icon.png" type="image/png">
+  <link rel="stylesheet" href="/styles.css">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Privacy: what UnENVerse stores, sends and shares">
+  <meta property="og:description" content="Where your data lives, what leaves your machine and when, and how to delete it.">
+  <meta property="og:url" content="{{SITE_URL}}/privacy/">
+  <meta property="og:image" content="{{SITE_URL}}/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+{{HEADER}}
+<main id="main">
+  <section>
+    <div class="wrap">
+      <h1>Privacy</h1>
+      <p class="lead">This policy covers the UnENVerse desktop app, the <code>unv</code> command line, the UnvServer team server, the browser extension and this website. It applies to every version. The short form: the project runs no server that receives your data, so nothing of yours is held by us.</p>
+
+      <h2>Who is responsible</h2>
+      <p>UnENVerse is open-source software published by Jubair Hasan (DarthDemono) under the Apache-2.0 licence. The maintainer does not operate a service that collects data from the software. Questions about this policy go to the <a href="https://github.com/darthdemono/UnENVerse/issues">issue tracker</a>. Never put a real secret in an issue.</p>
+
+      <h2>What the software stores, and where</h2>
+      <p>The vault holds API keys, passwords, tokens, cookies, certificates, SSH and GPG keys, authenticator seeds, recovery codes, connection strings and the notes, tags and identities you attach to them. All of it is kept on your own machine in one SQLCipher database, encrypted with a key derived from your master password through Argon2id. The master password is never written to disk and never sent anywhere. There is no recovery if you forget it.</p>
+      <ul>
+        <li><strong>Audit log and config history.</strong> Every add, update, delete and read is recorded in the same local vault in a hash-chained log, so tampering is detectable. Each row records the action, the entry name, the time, the acting user and a short detail line.</li>
+        <li><strong>Backups and exports.</strong> You create them, you choose where they go, and you control their retention. UnENVerse does not copy your vault anywhere on its own. A rendered file, a clipboard value or a process environment is outside the vault and outside this policy once it exists.</li>
+        <li><strong>Session files</strong> stay in your user data directory, with owner-only permissions on Linux.</li>
+      </ul>
+
+      <h2>What leaves your machine, and when</h2>
+      <ul>
+        <li><strong>Telemetry and analytics: none.</strong> The software has no account, no crash reporter, no usage statistics and no advertising identifiers.</li>
+        <li><strong>Update check.</strong> Only when you press the update button, the desktop app contacts the project's release feed on GitHub and downloads a newer version if you ask it to. GitHub sees the request as it sees any download, including your IP address. The signature and checksum are verified before anything is installed. The same applies to the signed provider catalogue.</li>
+        <li><strong>Services you configure.</strong> Commands that talk to a provider on your behalf (for example <code>unv curl</code>, certificate issuing, or checking a login) send your request, including the credential you chose to use, to that provider and nobody else. The provider's own privacy policy applies to what it receives.</li>
+        <li><strong>Team use (optional).</strong> If you connect the app or <code>unv</code> to a UnvServer, your entries, audit rows and approvals travel to the server address you entered, and are shared with the users and nodes you grant access to. You or your organisation run that server, so you are the controller of that data, retention and deletion. The maintainer has no access to it.</li>
+        <li><strong>Browser extension.</strong> It uses only native messaging to talk to the app installed on the same computer. It does not contact a remote server.</li>
+        <li><strong>Sandboxed runs.</strong> <code>unv exec --sandbox</code> on Linux runs the child process with no network.</li>
+      </ul>
+
+      <h2>This website</h2>
+      <p>The site is static and is served by GitHub Pages. It sets no cookies and runs no analytics or advertising scripts of its own. GitHub, as the host, receives standard server logs such as IP address and browser details under <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">its own privacy statement</a>. Some badges on the home page are loaded from third-party services (such as shields.io) and receive your IP address when they load.</p>
+
+      <h2>Sharing and processors</h2>
+      <p>The maintainer does not sell, share or process your vault data, and uses no third-party processors for it. The only parties that can receive data from the software are those listed above: GitHub for the release feed, the providers you configure, and a team server you choose.</p>
+
+      <h2>Retention and deletion</h2>
+      <p>The maintainer keeps nothing, so there is nothing to ask the maintainer to delete. To remove your data, delete the vault database, its <code>vault.salt</code> file, your backups and exports, and the app's user data directory; uninstalling the software does the rest. On a team server, deletion is done by that server's administrator.</p>
+
+      <h2>Children</h2>
+      <p>The software is a tool for managing credentials and is not directed at children.</p>
+
+      <h2>Changes</h2>
+      <p>This page changes through the public repository, so every edit is visible in its history. Last updated 2026-12-16.</p>
+
+      <p class="small">See also the <a href="/security/">security page</a>, which explains what is protected and what is not.</p>
+    </div>
+  </section>
+</main>
+{{FOOTER}}
+</body>
+</html>
