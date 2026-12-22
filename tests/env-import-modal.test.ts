@@ -339,6 +339,29 @@ describe('exports', () => {
     expect(toasts).toContain('Exported k8s Secret ✓ → /dl/f');
   });
 
+  // Bug: the desktop exported canary decoys beside the real credentials.
+  it('leaves decoy entries out of exports and copy-all, but keeps them in the JSON backup', async () => {
+    st.vault.api_keys.push({
+      ...st.vault.api_keys[0],
+      id: 'decoy',
+      provider: 'Decoy',
+      api_key: 'decoy-marker-value',
+      canary: true,
+    });
+    await exportAs('env');
+    await exportAs('yaml');
+    exportK8sSecret('team');
+    exportTfvars();
+    copyAll('env');
+    copyAll('json');
+    await flush();
+    expect(saved).toHaveLength(4);
+    for (const file of saved) expect(file.content, file.name).not.toContain('decoy-marker-value');
+    for (const text of copied) expect(text).not.toContain('decoy-marker-value');
+    await exportAs('json');
+    expect(saved[4].content).toContain('decoy-marker-value');
+  });
+
   it('an encrypted backup is refused for a weak password and written for a strong one', async () => {
     await exportEncryptedBackup('short');
     expect(toasts).toContain('Backup password must be at least 12 characters');

@@ -133,6 +133,8 @@ pub fn cmd_export(access: &Access, out_path: &std::path::Path, only: Option<&str
     let needle = only.map(|s| s.to_lowercase());
     let filtered: Vec<Value> = crate::data::entries(&vault)
         .into_iter()
+        // Another password manager would import a decoy as a real credential (R33).
+        .filter(|e| !crate::canary_cmd::is_canary(e))
         .filter(|e| {
             let Some(n) = &needle else { return true };
             e.get("provider")
