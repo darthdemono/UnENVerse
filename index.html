@@ -1120,7 +1120,7 @@
               separated</span></label>
           <input class="form-input mono" id="f-scopes" placeholder="repo, read:user, write:packages">
         </div>
-        <div class="form-group">
+        <div class="form-group" id="f-env-prefixes-group">
           <label for="f-env-prefixes" class="form-label" title="Prefixes added by services that consume this credential. For Chunk type, the first prefix is the namespace identifier (e.g. AM for AM_JWT_SECRET). For Key type, each prefix is a context identifier (e.g. ND for ND_LASTFM_APIKEY).">
             Env Prefixes <span class="opt">optional — comma separated</span>
           </label>
@@ -1128,7 +1128,7 @@
         </div>
         </section>
         <details class="form-more" id="f-more">
-          <summary id="f-more-summary">More options: two-factor, notes, organise, lifecycle</summary>
+          <summary id="f-more-summary">More options: sign-in, addresses, two-factor, notes, organise, lifecycle</summary>
         <section class="form-section" aria-labelledby="fs-2fa">
           <h3 class="form-section-title" id="fs-2fa">Two-factor</h3>
         <div class="form-group" id="f-totp-group">

@@ -86,6 +86,32 @@ test.describe('empty vault', () => {
   });
 });
 
+test.describe('add form', () => {
+  // R15: a new API key or password opens on eight fields at most.
+  for (const type of ['api_key', 'password']) {
+    test(`opens short for ${type} and shows the rest on request`, async ({ page }) => {
+      await boot(page, { onboardingCompleted: true });
+      await page.getByRole('button', { name: /Add Secret/ }).click();
+      await page.evaluate((t) => {
+        const s = document.getElementById('f-secret-type') as HTMLSelectElement;
+        s.value = t;
+        s.dispatchEvent(new Event('change', { bubbles: true }));
+      }, type);
+      const shown = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('#key-modal :is(input, select, textarea)')]
+            .filter((e) => e.checkVisibility() && (e as HTMLInputElement).type !== 'hidden')
+            .map((e) => e.id),
+        );
+      const short = await shown();
+      expect(short.length, short.join(' ')).toBeLessThanOrEqual(8);
+      expect(short).toContain('f-provider');
+      await page.locator('#f-more-summary').click();
+      expect((await shown()).length).toBeGreaterThan(20);
+    });
+  }
+});
+
 test.describe('keyboard', () => {
   test('a card icon (role=button) opens the icon picker on Enter, like a button would', async ({
     page,
