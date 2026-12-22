@@ -9,11 +9,15 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 - **OAuth refresh as a rotation (R13).** `unv rotate run <entry> --issuer oauth --allow-roll` sends an `oauth_client` entry's refresh token once, keeps the answer in the vault before writing the entry, and is recorded in `unv rotate status` like any run. A lost answer is never sent again.
 - **Rotation review screen (R13).** Tools, Operations lists each run, what its consumers report now, and revokes the old credential once every check passed. Revoking without the checks takes the entry's name, typed (`unv rotate run <entry> --resume <id> --override-checks <entry>`). It cannot be undone. PostgreSQL runs are finished in a terminal. `unv rotate status` shows the same checks.
 - **Restoring an older recovery package says what it would undo (R19).** When the computer still has a vault, `unv recover restore` lists the secrets changed since the package was made (names and fields, never values) and asks first; scripts pass `--yes`. A vault that cannot be opened does not block the restore.
+- **A shorter add form (R15).** A new API key or password opens on eight fields at most. Sign-in scheme, addresses, scopes and the other less used fields are under **More options**; editing an entry shows them all.
 - **Rotation waits for node hosts (R27).** `unv rotate run --revoke-now` now revokes the old credential only after every node target that has reported this secret reports the new value; until then the run stays `revocation_pending`, and `unv rotate run <entry> --resume <id> --revoke-now` finishes it. A host that fails the new value stops the run as `needs_attention` with the old credential still valid. Targets of revoked nodes are not waited for.
 
 ### Fixed
 
 - A rotation stopped between sending a create or a roll and storing the answer (a crash, a vault locked by another writer) no longer sends it again on resume. A new token the vault could not store is written to an owner-only file.
+- **Open to LAN** no longer creates a user account. If nobody can sign in yet, the app says so and you add one in the Users panel.
+- An empty vault says it is empty once, not twice.
+- Status lines in Tools show their success, warning and error colours again; they were drawn in a dark grey that was hard to read.
 - A lost Cloudflare token create is now looked for on every page of the token list. Only the first 50 tokens were read, so a resumed run could create the same token twice.
 - The desktop questions before revoking a user token or a node now say there is no undo.
 - A node's report of an earlier file, delivered after the value had changed, is no longer recorded as a deployment of the new value.
