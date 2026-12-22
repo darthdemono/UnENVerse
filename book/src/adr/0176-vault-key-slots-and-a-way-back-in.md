@@ -14,11 +14,11 @@ The database key is the Argon2id output of the master password and `vault.salt`.
 
 **Slot kinds.** First release: `password`, `recovery_phrase`, `recovery_code`. Later, in the same format: `key`, `password+key`, `passkey`, `device`.
 
-| Kind | Secret | Derivation |
-| --- | --- | --- |
-| password | master password | Argon2id m=65536 t=3 p=1 |
-| recovery_phrase | 24 BIP39 words, 256 bits, with checksum | the same |
-| recovery_code | 10 codes of 80 bits, each used once | the same, one shared salt for the set, so a guess costs one derivation and not ten |
+| Kind            | Secret                                  | Derivation                                                                         |
+| --------------- | --------------------------------------- | ---------------------------------------------------------------------------------- |
+| password        | master password                         | Argon2id m=65536 t=3 p=1                                                           |
+| recovery_phrase | 24 BIP39 words, 256 bits, with checksum | the same                                                                           |
+| recovery_code   | 10 codes of 80 bits, each used once     | the same, one shared salt for the set, so a guess costs one derivation and not ten |
 
 **Using a recovery slot.** It opens the vault and then requires a new master password. A used code's slot is removed. The phrase stays until revoked.
 
