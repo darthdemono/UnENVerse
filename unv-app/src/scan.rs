@@ -492,6 +492,50 @@ pub fn plaintext_env_issues(start: &std::path::Path) -> Vec<Issue> {
     out
 }
 
+/// Private key files the vault already holds (R32): once `unv ssh-agent` serves a key, the copy in
+/// `~/.ssh` is only something to steal. Names the file and the entry, never the key.
+pub fn ssh_key_issues(vault: &Value, ssh_dir: &std::path::Path) -> Vec<Issue> {
+    // Line endings and outer blanks differ between a paste and a file; the key does not.
+    let norm = |s: &str| s.replace("\r\n", "\n").trim().to_string();
+    let mut held = std::collections::HashMap::new();
+    for e in data::entries(vault) {
+        for value in crate::out::secret_values(&e) {
+            if value.contains("PRIVATE KEY") {
+                held.insert(norm(&value), data::provider_of(&e).to_string());
+            }
+        }
+    }
+    if held.is_empty() {
+        return Vec::new();
+    }
+    let Ok(read) = std::fs::read_dir(ssh_dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<_> = read
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        // A key file is a few kilobytes; anything large is something else and is not read.
+        .filter(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() <= 65_536))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let text = std::fs::read_to_string(&path).ok()?;
+            let name = held.get(&norm(&text))?;
+            Some(Issue {
+                severity: Severity::Med,
+                subject: path.display().to_string(),
+                message: format!(
+                    "this private key is also in the vault as '{name}'; serve it with `unv ssh-agent` and delete the file"
+                ),
+                secret_type: String::new(),
+                field: String::new(),
+            })
+        })
+        .collect()
+}
+
 pub fn cmd_scan(access: &Access, min_severity: &str, json_out: bool) -> CliResult {
     let vault = access.load_vault()?;
     let floor = match min_severity {
@@ -506,6 +550,14 @@ pub fn cmd_scan(access: &Access, min_severity: &str, json_out: bool) -> CliResul
     if let Ok(cwd) = std::env::current_dir() {
         issues.extend(
             plaintext_env_issues(&cwd)
+                .into_iter()
+                .filter(|i| i.severity <= floor),
+        );
+    }
+
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        issues.extend(
+            ssh_key_issues(&vault, &std::path::Path::new(&home).join(".ssh"))
                 .into_iter()
                 .filter(|i| i.severity <= floor),
         );
@@ -839,6 +891,40 @@ pub fn cmd_status(access: &Access) -> CliResult {
         },
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod ssh_key_tests {
+    use super::ssh_key_issues;
+    use serde_json::json;
+
+    #[test]
+    fn a_key_file_the_vault_holds_is_named_and_others_are_not() {
+        let dir = std::env::temp_dir().join(format!("unv-sshscan-{}", vault_core::new_uuid()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        // Assembled here so no scanner reads a key block in the source.
+        let pem = |body: &str| {
+            let kind = concat!("OPENSSH PRIVATE", " KEY");
+            format!("-----BEGIN {kind}-----\n{body}\n-----END {kind}-----")
+        };
+        // Windows line endings and a trailing newline are still the same key.
+        let held = pem("aGVsZA==").replace('\n', "\r\n") + "\r\n";
+        std::fs::write(dir.join("id_held"), held).unwrap();
+        std::fs::write(dir.join("id_other"), pem("b3RoZXI=")).unwrap();
+        std::fs::write(dir.join("binary"), [0xff_u8, 0xfe]).unwrap();
+        let vault =
+            json!({ "api_keys": [ { "provider": "Laptop key", "api_key": pem("aGVsZA==") } ] });
+
+        let found = ssh_key_issues(&vault, &dir);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].subject.ends_with("id_held"));
+        assert!(found[0].message.contains("Laptop key"));
+        assert!(!found[0].message.contains("aGVsZA"));
+        assert!(ssh_key_issues(&vault, &dir.join("missing")).is_empty());
+        // A vault with no private key reads nothing.
+        assert!(ssh_key_issues(&json!({ "api_keys": [] }), &dir).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[cfg(test)]
