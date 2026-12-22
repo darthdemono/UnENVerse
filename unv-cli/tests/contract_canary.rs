@@ -90,18 +90,20 @@ fn a_decoy_is_never_released_to_a_command_or_exported() {
     // Bug: the project filter started again from every entry, and the CXF export never
     // filtered, so both carried the decoy.
     let by_project = dir.join("project.env");
-    v.ok(&[
+    let o = v.run(&[
         "export",
         "--project",
         "Universal",
         "--out",
         by_project.to_str().unwrap(),
     ]);
+    assert_eq!(o.code, 0, "{}", o.all());
     let exported = std::fs::read_to_string(&by_project).unwrap();
     assert!(exported.contains("real-value-1234567890"), "{exported}");
     assert!(!exported.contains(&token), "{exported}");
     let cxf = dir.join("export.cxf.json");
-    v.ok(&["cxf", "export", "--out", cxf.to_str().unwrap()]);
+    let o = v.run(&["cxf", "export", "--out", cxf.to_str().unwrap()]);
+    assert_eq!(o.code, 0, "{}", o.all());
     let exported = std::fs::read_to_string(&cxf).unwrap();
     assert!(exported.contains("real-value-1234567890"), "{exported}");
     assert!(!exported.contains(&token), "{exported}");
