@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the UnENVerse contributors.
 /*
  * UnENVerse site search. Runs in the page against /search-index.json; nothing is sent anywhere.
  * `rank` is plain and has no DOM, so the tests can run it.
