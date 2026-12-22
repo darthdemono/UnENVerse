@@ -697,6 +697,9 @@ enum Commands {
         /// KeePass source has no password component and is unlocked with --key-file only.
         #[arg(long, requires = "key_file")]
         no_password: bool,
+        /// `pass` source: also read earlier values from the store's Git history.
+        #[arg(long)]
+        include_history: bool,
     },
     /// Import from a secrets service: OpenBao, Infisical, Bitwarden Secrets Manager or AWS.
     ///
@@ -4958,6 +4961,7 @@ fn dispatch(cli: &Cli, a: &Access) -> CliResult {
             force,
             key_file,
             no_password,
+            include_history,
         } => {
             let project = scoped_project(a, project.as_deref())?;
             match password_sources::SourceFormat::parse(vendor) {
@@ -4974,6 +4978,11 @@ fn dispatch(cli: &Cli, a: &Access) -> CliResult {
                             "--key-file and --no-password only apply to a KeePass source",
                         ));
                     }
+                    if *include_history && format != password_sources::SourceFormat::Pass {
+                        return Err(CliError::invalid(
+                            "--include-history only applies to a pass source",
+                        ));
+                    }
                     password_sources::run(
                         a,
                         format,
@@ -4984,6 +4993,7 @@ fn dispatch(cli: &Cli, a: &Access) -> CliResult {
                             keep_folders: *keep_folders,
                             key_file: key_file.as_deref(),
                             no_password: *no_password,
+                            include_history: *include_history,
                         },
                         *apply,
                     )
@@ -5049,6 +5059,7 @@ fn dispatch(cli: &Cli, a: &Access) -> CliResult {
                     keep_folders: *keep_folders,
                     key_file: None,
                     no_password: false,
+                    include_history: false,
                 },
                 *apply,
             )

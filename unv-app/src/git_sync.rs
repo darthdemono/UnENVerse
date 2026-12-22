@@ -231,6 +231,7 @@ pub fn drift(access: &Access, migration: &str) -> CliResult<Drift> {
         format,
         Path::new(&record.source_label),
         &SourceOpts {
+            include_history: false,
             project: None,
             category: None,
             keep_folders: false,
@@ -285,6 +286,7 @@ pub fn sync(access: &Access, migration: &str, apply: bool) -> CliResult {
         format,
         Path::new(&record.source_label),
         &SourceOpts {
+            include_history: false,
             project: project.as_deref(),
             category: category.as_deref(),
             keep_folders,

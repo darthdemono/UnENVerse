@@ -84,6 +84,8 @@ pub struct SourceOpts<'a> {
     pub keep_folders: bool,
     pub key_file: Option<&'a Path>,
     pub no_password: bool,
+    /// Also read earlier values from the Git history of a `pass` store.
+    pub include_history: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1182,8 +1184,13 @@ fn parse_source(format: SourceFormat, file: &Path, options: &SourceOpts<'_>) -> 
             ));
         }
         // These sources are files and folders read through the user's own tool, not one blob.
-        return crate::git_sources::parse(format, file, &crate::git_sources::Tools::default())
-            .map_err(CliError::invalid);
+        return crate::git_sources::parse(
+            format,
+            file,
+            &crate::git_sources::Tools::default(),
+            options.include_history,
+        )
+        .map_err(CliError::invalid);
     }
     let source_bytes = std::fs::read(file)
         .map_err(|error| CliError::not_found(format!("Cannot read {}: {error}", file.display())))?;
