@@ -507,8 +507,13 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
     out::ok("rotate.run", summary, || {
         println!("Run {}: {:?}", run.id, run.status);
         println!("  step {:?}, revoked: {}", run.step, run.revoked);
-        for (consumer, state) in &run.consumers {
-            println!("  {consumer}: {state}");
+        if !run.consumers.is_empty() {
+            let checked = run.consumers.values().filter(|s| *s == "checked").count();
+            println!(
+                "  consumers checked: {checked} of {} (details: unv rotate status {})",
+                run.consumers.len(),
+                run.id
+            );
         }
         if matches!(run.status, Status::RevocationPending(_)) && !run.revoked {
             println!("  {}", resume_hint(o, &run.id));

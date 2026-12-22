@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the UnENVerse contributors.
 //! R13: the rotation review commands answer from the unlocked local vault only.
+// Windows resolves app_data_dir from the profile, not from XDG_DATA_HOME, so this test would unlock the runner's (or a developer's) real vault.
+#![cfg(unix)]
 
 mod common;
 
 use common::desk;
 use serde_json::json;
 
-// Windows resolves app_data_dir from the profile, not from XDG_DATA_HOME, so this test would unlock the runner's (or a developer's) real vault.
-#[cfg(unix)]
 #[test]
 fn rotation_review_and_revoke_need_an_unlocked_vault() {
     let d = desk("rotation");
