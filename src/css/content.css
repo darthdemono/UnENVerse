@@ -99,6 +99,10 @@
   margin-bottom: 16px;
 }
 
+/* An empty vault shows the banner; the grid's own "nothing found" would say it twice. */
+.load-banner[style*="flex"] + #card-grid > .empty-state {
+  visibility: hidden;
+}
 .load-banner p {
   font-size: 13px;
   color: var(--text2);

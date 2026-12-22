@@ -72,6 +72,20 @@ test.describe('boot', () => {
   });
 });
 
+test.describe('empty vault', () => {
+  // Bug it replaces: the banner and the card grid each said the vault was empty, stacked.
+  test('says it is empty once', async ({ page }) => {
+    await boot(page, {});
+    await page.evaluate(() => {
+      document.getElementById('load-banner')!.style.display = 'flex';
+      document.getElementById('card-grid')!.innerHTML = '<div class="empty-state">none</div>';
+    });
+    await expect(page.locator('#card-grid > .empty-state')).toBeHidden();
+    await page.evaluate(() => (document.getElementById('load-banner')!.style.display = 'none'));
+    await expect(page.locator('#card-grid > .empty-state')).toBeVisible();
+  });
+});
+
 test.describe('keyboard', () => {
   test('a card icon (role=button) opens the icon picker on Enter, like a button would', async ({
     page,
