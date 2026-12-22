@@ -36,3 +36,7 @@ reason = "chrono is marked unmaintained; no advisory names a flaw in it, no repl
 [[IgnoredVulns]]
 id = "GHSA-fc5q-39xc-vjpf"
 reason = "picomatch 4.0.7 ReDoS on crafted extglob patterns: a dev-only dependency of the build and lint tools, which only match this repository's own file globs and never a pattern from outside. No patched release exists yet. Ends when picomatch publishes a fix and the lockfile takes it."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+reason = "curve25519-dalek 4.1.3: the AVX-512 backend is nightly-only in 4.x and every build here is stable. Ends when ssh-key and age move to 5.1 or later."
