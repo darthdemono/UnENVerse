@@ -642,8 +642,21 @@ function wireBridgeRow(): void {
     return;
   }
   box.disabled = false;
-  invokeTauri<{ enabled: boolean }>('bridge_status')
-    .then((b) => (box.checked = b.enabled))
+  const asked = document.getElementById('s-bridge-recent')!;
+  asked.textContent = '';
+  invokeTauri<{ enabled: boolean; recent?: { at: string; pid: number | null }[] }>('bridge_status')
+    .then((b) => {
+      box.checked = b.enabled;
+      // Newest first, five at most: enough to notice a program that should not be asking.
+      const last = (b.recent ?? []).slice(-5).reverse();
+      if (last.length)
+        asked.textContent = `Recently asked by: ${last
+          .map(
+            (c) =>
+              `${c.pid === null ? 'an unknown process' : `process ${c.pid}`} at ${new Date(c.at).toLocaleString()}`,
+          )
+          .join(', ')}`;
+    })
     .catch(() => (box.checked = false));
   // Assignment, not addEventListener: this pane is opened repeatedly (invariant 9).
   box.onchange = () => {
