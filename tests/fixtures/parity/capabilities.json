@@ -1169,16 +1169,21 @@
     },
     {
       "id": "credential-rotation",
-      "status": "exempt",
+      "status": "both",
       "cli": [
         "unv rotate plan",
         "unv rotate run",
         "unv rotate status"
       ],
-      "ui": [],
-      "tauri": [],
-      "note": "R13 rotation drives an issuer with the credential under rotation and reads and writes the local vault through one engine; the review screen is a later slice, so the CLI is the surface until then.",
-      "cli_flags": []
+      "ui": [
+        "src:src/ts/rotation-review.ts"
+      ],
+      "tauri": [
+        "rotation_review",
+        "rotation_revoke"
+      ],
+      "note": "R13: the app reviews runs and revokes (Tools, Operations) through the same engine. Starting a run stays in the CLI, which holds the issuer options, and so does finishing a PostgreSQL run (it needs the admin password).",
+      "cli_flags": ["--override-checks"]
     },
     {
       "id": "plugins",

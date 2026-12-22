@@ -206,7 +206,7 @@ unv recover verify <directory>
 unv render [template] --out= --strict
 unv reset-vault
 unv rotate plan <entry> --allow-roll --base-url= --field= --issuer= --pg-admin-user= --pg-database= --pg-host= --pg-port= --pg-psql= --pg-roles= --revoke-now --token-id=
-unv rotate run <entry> --allow-roll --base-url= --field= --issuer= --pg-admin-user= --pg-database= --pg-host= --pg-port= --pg-psql= --pg-roles= --resume= --revoke-now --token-id=
+unv rotate run <entry> --allow-roll --base-url= --field= --issuer= --override-checks= --pg-admin-user= --pg-database= --pg-host= --pg-port= --pg-psql= --pg-roles= --resume= --revoke-now --token-id=
 unv rotate status [run]
 unv rotate-check --days=
 unv scan --exposed= --json --out= --severity=
