@@ -515,7 +515,7 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
             );
         }
         if matches!(run.status, Status::RevocationPending(_)) && !run.revoked {
-            println!("  {}", resume_hint(o, &run.id));
+            println!("  {}", resume_hint(o));
         }
     });
     match run.status {
@@ -528,7 +528,7 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
 }
 
 /// The command that finishes a pending revocation, with the options that must match this run's.
-fn resume_hint(o: &Opts<'_>, run: &str) -> String {
+fn resume_hint(o: &Opts<'_>) -> String {
     let mut extra = String::new();
     if o.issuer != "cloudflare" {
         extra = format!(" --issuer {} (and the same --pg- options)", o.issuer);
@@ -540,7 +540,7 @@ fn resume_hint(o: &Opts<'_>, run: &str) -> String {
         extra = format!(" --field {}{extra}", o.field);
     }
     format!(
-        "Once every consumer has the new value: unv rotate run '{}' --resume {run} --revoke-now{extra}",
+        "Once every consumer has the new value: unv rotate run '{}' --resume <run id above> --revoke-now{extra}",
         o.entry
     )
 }
@@ -694,14 +694,14 @@ mod tests {
             override_checks: None,
             pg: PgOpts::default(),
         };
-        let hint = resume_hint(&o, "ab12");
+        let hint = resume_hint(&o);
         assert!(
-            hint.ends_with("unv rotate run 'Edge' --resume ab12 --revoke-now"),
+            hint.ends_with("unv rotate run 'Edge' --resume <run id above> --revoke-now"),
             "{hint}"
         );
         o.issuer = "postgres";
         o.field = "api_secret";
-        let hint = resume_hint(&o, "ab12");
+        let hint = resume_hint(&o);
         assert!(
             hint.ends_with("--field api_secret --issuer postgres (and the same --pg- options)"),
             "{hint}"
