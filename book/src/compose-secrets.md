@@ -112,4 +112,7 @@ unv rotate run <entry> --resume <id> --revoke-now
   revoked: fix the host, then revoke the old credential at the issuer yourself.
 - Targets of a revoked node are not waited for. A target you removed from a node that is still
   enrolled is, so that run stays pending; revoke the old credential at the issuer.
+- To revoke without waiting (a host that is gone for good), add `--override-checks <entry>`, the
+  entry's name typed out. It cannot be undone. The desktop offers the same under Tools, Operations,
+  Rotations.
 - A secret no node has ever reported has nothing to wait for, and `--revoke-now` revokes at once.
