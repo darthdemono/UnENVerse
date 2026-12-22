@@ -28,6 +28,25 @@ fn shown(recipe: &str) {
 }
 
 #[test]
+fn a_command_backend_gets_the_bare_value_and_the_scripts_page_shows_the_command() {
+    let page = include_str!("../../book/src/scripts.md");
+    for recipe in [
+        "unv --reveal get GitHub --field api_key",
+        r#"["unv", "--reveal", "get", "Neptun", "--field", "api_key"]"#,
+        "unv exec --entry GitHub=GH_TOKEN -- ./deploy.sh",
+    ] {
+        assert!(
+            page.contains(recipe),
+            "scripts.md no longer shows: {recipe}"
+        );
+    }
+    let v = seeded("recipe-command");
+    let o = v.run_text(&["--reveal", "get", "GitHub", "--field", "api_key"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(o.stdout.trim_end(), secret());
+}
+
+#[test]
 fn reading_a_field_needs_reveal_and_otherwise_gives_a_fingerprint() {
     shown("unv --reveal get GitHub --field api_key --json");
     shown("compare data.value.fingerprint");

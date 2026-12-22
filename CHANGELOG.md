@@ -6,6 +6,7 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 
 ### Added
 
+- **Script recipes (R28).** The book shows how EltePortal, Dossify, VS Code and Ansible read a secret from the vault. A design record for recovery phrases and codes (ADR-0176) is in the book for review.
 - **Who asked for local secrets (R18).** Settings, Security lists the last programs that read through the desktop bridge, with the time.
 - **`unv scan` finds key files the vault already holds (R32).** A private key in `~/.ssh` that is also stored in the vault is listed, so the file can be deleted and served with `unv ssh-agent` instead.
 - **OAuth refresh as a rotation (R13).** `unv rotate run <entry> --issuer oauth --allow-roll` sends an `oauth_client` entry's refresh token once, keeps the answer in the vault before writing the entry, and is recorded in `unv rotate status` like any run. A lost answer is never sent again.
