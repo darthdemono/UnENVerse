@@ -384,6 +384,7 @@
 }
 
 .tool-status {
+  color: var(--text2);
   padding: 6px 10px;
   border-radius: 6px;
   font-size: 12px;

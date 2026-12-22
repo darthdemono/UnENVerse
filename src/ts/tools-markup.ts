@@ -314,7 +314,7 @@ export const TOOLS_PANES_HTML = String.raw`
               <button id="history-policy-btn" class="btn btn-ghost btn-sm">Save policy</button>
               <button id="history-prune-btn" class="btn btn-ghost btn-sm">Prune…</button>
             </div>
-            <div id="history-status" class="tool-status" style="font-size:11px;color:var(--text3)"></div>
+            <div id="history-status" class="tool-status" style="font-size:11px"></div>
             <div id="history-list"></div>
             <pre id="history-output" class="tool-output mono"></pre>
           </div>
@@ -329,7 +329,7 @@ export const TOOLS_PANES_HTML = String.raw`
               <input id="glossary-q" class="form-input" type="search" autocomplete="off" aria-label="Search the glossary" placeholder="Search: provider, api_key, rotation">
               <select id="glossary-cat" class="form-input" aria-label="Category"><option value="">All categories</option></select>
             </div>
-            <div id="glossary-status" class="tool-status" style="font-size:11px;color:var(--text3)" role="status" aria-live="polite"></div>
+            <div id="glossary-status" class="tool-status" style="font-size:11px" role="status" aria-live="polite"></div>
             <div id="glossary-list"></div>
           </div>
         </div>
@@ -339,7 +339,7 @@ export const TOOLS_PANES_HTML = String.raw`
           <div class="tool-section">
             <h3 class="tool-title">Site families</h3>
             <p>Sites that share one sign-in, such as MusicBrainz and its sister sites. An entry that names a family is offered on every host in it and on subdomains, never on a look-alike. A family of yours with the same name replaces the shipped one.</p>
-            <div id="fam-status" class="tool-status" style="font-size:11px;color:var(--text3)" role="status" aria-live="polite"></div>
+            <div id="fam-status" class="tool-status" style="font-size:11px" role="status" aria-live="polite"></div>
             <div id="fam-list" class="cod-list"></div>
             <div class="tool-row">
               <label class="tool-label" for="fam-name">Name</label>
@@ -356,7 +356,7 @@ export const TOOLS_PANES_HTML = String.raw`
           <div class="tool-section">
             <h3 class="tool-title">Recovery codes</h3>
             <p>Single-use codes a service gives you for when your second factor is gone. A code is spent only when you say so; showing it never spends it.</p>
-            <div id="cod-status" class="tool-status" style="font-size:11px;color:var(--text3)" role="status" aria-live="polite"></div>
+            <div id="cod-status" class="tool-status" style="font-size:11px" role="status" aria-live="polite"></div>
             <div class="tool-row">
               <label class="tool-label" for="cod-entry">Account</label>
               <select id="cod-entry" class="form-input"></select>
@@ -379,7 +379,7 @@ export const TOOLS_PANES_HTML = String.raw`
           <div class="tool-section">
             <h3 class="tool-title">Password recipes</h3>
             <p>A recipe is a template such as <code>{prefix}-{list:food}-{random:12:base62}</code> that makes an ordinary password. It is stored like any password; with no recipe the generator works as before. Only the random parts add strength.</p>
-            <div id="rcp-status" class="tool-status" style="font-size:11px;color:var(--text3)" role="status" aria-live="polite"></div>
+            <div id="rcp-status" class="tool-status" style="font-size:11px" role="status" aria-live="polite"></div>
             <div class="tool-row">
               <label class="tool-label" for="rcp-select">Recipe</label>
               <select id="rcp-select" class="form-input"></select>
@@ -485,7 +485,7 @@ export const TOOLS_PANES_HTML = String.raw`
             <div class="tool-row">
               <button id="ops-refresh-btn" class="btn btn-accent btn-sm">Refresh</button>
             </div>
-            <div id="ops-status" class="tool-status" style="font-size:11px;color:var(--text3)" role="status" aria-live="polite"></div>
+            <div id="ops-status" class="tool-status" style="font-size:11px" role="status" aria-live="polite"></div>
             <div id="ops-list"></div>
             <div id="rotation-list"></div>
           </div>
@@ -517,7 +517,7 @@ export const TOOLS_PANES_HTML = String.raw`
               <textarea id="nodes-pair-request" class="tool-input mono" rows="3" placeholder='{"v":1,"name":"vps-01","pubkey":"…"}' aria-label="Pairing request from the node"></textarea>
               <button id="nodes-pair-btn" class="btn btn-accent btn-sm">Pair this node</button>
             </details>
-            <div id="nodes-status" class="tool-status" style="font-size:11px;color:var(--text3)"></div>
+            <div id="nodes-status" class="tool-status" style="font-size:11px"></div>
             <pre id="nodes-output" class="tool-output mono"></pre>
             <div id="nodes-list"></div>
           </div>
@@ -551,7 +551,7 @@ export const TOOLS_PANES_HTML = String.raw`
               <button id="uid-prune-btn" class="btn btn-ghost btn-sm">Prune</button>
             </div>
             <p class="settings-hint">Pruning deletes the only evidence an ID was issued: a pruned ID can be issued again without a collision being noticed.</p>
-            <div id="uid-status" class="tool-status" style="font-size:11px;color:var(--text3)"></div>
+            <div id="uid-status" class="tool-status" style="font-size:11px"></div>
             <pre id="uid-output" class="tool-output mono"></pre>
           </div>
         </div>
@@ -568,7 +568,7 @@ export const TOOLS_PANES_HTML = String.raw`
               <label class="tool-label" for="enrich-force"><input type="checkbox" id="enrich-force"> Replace fields that already have a value</label>
               <label class="tool-label" for="enrich-online"><input type="checkbox" id="enrich-online"> Also ask each issuer (sends the secret to the service that issued it)</label>
               <button id="enrich-apply-btn" class="btn btn-ghost btn-sm" disabled>Apply</button>
-              <span id="enrich-status" class="tool-status" style="font-size:11px;color:var(--text3)"></span>
+              <span id="enrich-status" class="tool-status" style="font-size:11px"></span>
             </div>
             <div id="enrich-results"></div>
           </div>
@@ -601,7 +601,7 @@ export const TOOLS_PANES_HTML = String.raw`
             <div id="health-results"></div>
             <div class="tool-actions" style="margin:16px 0 8px;gap:10px">
               <button id="doctor-run-btn" class="btn btn-ghost btn-sm">Diagnose vault</button>
-              <span id="doctor-status" class="tool-status" style="font-size:11px;color:var(--text3)"></span>
+              <span id="doctor-status" class="tool-status" style="font-size:11px"></span>
             </div>
             <div id="doctor-results"></div>
           </div>
@@ -667,7 +667,7 @@ export const TOOLS_PANES_HTML = String.raw`
             <div class="tool-actions" style="margin-top:6px;gap:10px">
               <button id="vi-file-btn" class="btn btn-ghost btn-sm">Use CLI migration</button>
               <button id="vi-apply-btn" class="btn btn-accent btn-sm" disabled>Import</button>
-              <span id="vi-status" class="tool-status" style="font-size:12px;color:var(--text3)"></span>
+              <span id="vi-status" class="tool-status" style="font-size:12px"></span>
             </div>
             <div id="vi-preview"></div>
           </div>
