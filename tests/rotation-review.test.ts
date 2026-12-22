@@ -136,6 +136,40 @@ describe('Rotation review', () => {
     expect(revokes()).toEqual([{ run: 'ab12', overrideChecks: null }]);
   });
 
+  it('copes with a bare status, an unknown generation and failures that are not errors', async () => {
+    runs = [
+      run({
+        status: { status: 'running' },
+        checks: [{ target: 'web/env', generation: null, check: 'waiting' }],
+      }),
+    ];
+    const m = await boot();
+    expect(list().textContent).toContain('web/env: waiting');
+    expect(list().textContent).not.toContain('deployed generation');
+    expect(list().querySelector('em')).toBeNull();
+
+    // Typing or clicking outside the controls does nothing.
+    list().dispatchEvent(new Event('input', { bubbles: true }));
+    list().querySelector('p')!.click();
+    // An override whose text box has gone sends an empty name, which the engine refuses.
+    const override = button('[data-rot-override]');
+    list().querySelector('[data-rot-typed]')!.remove();
+    override.disabled = false;
+    override.click();
+    await flush();
+    expect(revokes()).toEqual([{ run: 'ab12', overrideChecks: '' }]);
+
+    (window as unknown as { __TAURI__: { core: { invoke: () => Promise<never> } } }).__TAURI__ = {
+      core: { invoke: () => Promise.reject('plain text failure') },
+    };
+    await m.refreshRotations();
+    expect(list().textContent).toContain('could not be read: plain text failure');
+
+    list().remove();
+    m.initRotationReview();
+    await expect(m.refreshRotations()).resolves.toBeUndefined();
+  });
+
   it('keeps a hostile name as text, says when there are no runs, and does nothing outside the app', async () => {
     runs = [run({ entry: '<img src=x onerror=alert(1)>' })];
     await boot();
