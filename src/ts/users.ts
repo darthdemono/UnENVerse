@@ -772,7 +772,12 @@ function showTokenCreatedOverlay(token: string) {
 }
 
 async function revokeToken(tokenId: string, userId: string) {
-  if (!(await showConfirm('Revoke this token? The token will stop working immediately.'))) return;
+  if (
+    !(await showConfirm(
+      'Revoke this token? It stops working immediately and there is no undo: create a new token to give access again.',
+    ))
+  )
+    return;
   try {
     await invoke?.('revoke_user_token', { tokenId, userId });
     showToast('Token revoked', 'ok');

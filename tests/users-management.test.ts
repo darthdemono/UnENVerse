@@ -377,6 +377,8 @@ describe('tokens', () => {
     $('users-workspace').querySelector<HTMLElement>('.revoke-token-btn')!.click();
     await flush();
     expect(calls.some(([c]) => c === 'revoke_user_token')).toBe(false);
+    // The question used to leave out that a revoked token cannot be brought back.
+    expect(confirms[confirms.length - 1]).toContain('there is no undo');
     confirmAnswer = true;
     $('users-workspace').querySelector<HTMLElement>('.revoke-token-btn')!.click();
     await flush();

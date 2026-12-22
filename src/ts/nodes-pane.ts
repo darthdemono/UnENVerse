@@ -597,7 +597,7 @@ export function initNodesPane(): void {
     } else if (act === 'revoke') {
       void (async () => {
         const ok = await showConfirm(
-          'Revoke this node? It stops receiving config at once. Files already written stay where they are.',
+          'Revoke this node? It stops receiving config at once and there is no undo: enrol it again to bring it back. Files already written stay on the node, and the secrets in them still work until you rotate them.',
         );
         if (!ok) return;
         if (await call('DELETE', `/api/nodes/${encodeURIComponent(nodeId)}`)) await refreshNodes();

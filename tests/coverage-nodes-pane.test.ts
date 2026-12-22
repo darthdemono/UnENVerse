@@ -223,6 +223,9 @@ describe('policy, revoke, accept, blast, approvals', () => {
     confirmAnswer = false;
     await click('[data-node-act="revoke"]');
     expect(calls.some(([m]) => m === 'DELETE')).toBe(false);
+    // The question used to leave out that there is no undo and that what was deployed still works.
+    expect(confirms[confirms.length - 1]).toContain('there is no undo');
+    expect(confirms[confirms.length - 1]).toContain('still work until you rotate them');
     confirmAnswer = true;
     await click('[data-node-act="revoke"]');
     expect(calls.some(([m]) => m === 'DELETE')).toBe(true);
