@@ -199,6 +199,10 @@ pub struct Run {
     /// The name every credential created for this run carries, so it can be found again.
     pub name: String,
     pub old_id: String,
+    /// The entry field being rotated, so a resume cannot be pointed at another one. Empty on runs
+    /// saved before it was recorded.
+    #[serde(default)]
+    pub field: String,
     pub new_id: Option<String>,
     /// Per consumer: `deployed`, `checked`, `offline`, `failed:<reason>`.
     pub consumers: BTreeMap<String, String>,
@@ -239,6 +243,7 @@ impl Run {
             status: Status::Running,
             name: run_name(entry, generation, id),
             old_id: old_id.into(),
+            field: String::new(),
             new_id: None,
             consumers: BTreeMap::new(),
             revoked: false,
@@ -247,6 +252,27 @@ impl Run {
 
     pub fn is_finished(&self) -> bool {
         !matches!(self.status, Status::Running)
+    }
+
+    /// Takes a run whose old credential is still waiting to be revoked back to deploying, so the
+    /// consumers can be asked again. Returns false, changing nothing, for any other run. A failure
+    /// from here on stops for a person: the previous value is not held by the resuming process, so
+    /// it cannot be rolled back.
+    pub fn reopen(&mut self, revoke: RevokeRule) -> bool {
+        if !matches!(self.status, Status::RevocationPending(_)) || self.revoked {
+            return false;
+        }
+        self.status = Status::Running;
+        self.step = Step::Deploying;
+        for state in self.consumers.values_mut() {
+            // A host checked by an earlier run may have moved since: ask every one again.
+            *state = "pending".into();
+        }
+        self.policy = Policy {
+            revoke,
+            rollback: RollbackRule::Stop,
+        };
+        true
     }
 }
 
@@ -1335,6 +1361,46 @@ mod tests {
             .unwrap();
         }
         (run, world)
+    }
+
+    #[test]
+    fn only_a_pending_revocation_is_reopened() {
+        let mut pending = at(Step::Finished, Class::CreateOverlapping);
+        pending.status = Status::RevocationPending("waiting".into());
+        for (id, state) in [("a", "offline"), ("b", "deployed"), ("c", "checked")] {
+            pending.consumers.insert(id.into(), state.into());
+        }
+        let mut revoked = pending.clone();
+        revoked.revoked = true;
+        let mut refused = vec![revoked];
+        for status in [
+            Status::Running,
+            Status::Succeeded,
+            Status::NeedsAttention("x".into()),
+            Status::Failed("x".into()),
+            Status::RolledBack("x".into()),
+        ] {
+            let mut r = pending.clone();
+            r.status = status;
+            refused.push(r);
+        }
+        for mut r in refused {
+            let before = r.clone();
+            assert!(!r.reopen(RevokeRule::AfterAllChecked), "{:?}", r.status);
+            assert_eq!(r, before);
+        }
+        assert!(pending.reopen(RevokeRule::Never));
+        assert_eq!(pending.status, Status::Running);
+        assert_eq!(pending.step, Step::Deploying);
+        assert_eq!(
+            pending.policy,
+            Policy {
+                revoke: RevokeRule::Never,
+                rollback: RollbackRule::Stop
+            }
+        );
+        let states: Vec<&str> = pending.consumers.values().map(String::as_str).collect();
+        assert_eq!(states, ["pending", "pending", "pending"]);
     }
 
     fn at(step: Step, class: Class) -> Run {

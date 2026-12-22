@@ -6,6 +6,7 @@
 //! append-only lifecycle facts, pending credentials and deployment state, so
 //! high-churn operational data does not bloat an entry document.
 
+use crate::rotation::Outcome;
 use hmac::{Hmac, KeyInit, Mac};
 use rand::Rng;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -531,6 +532,35 @@ pub fn record_deployment(
     Ok(true)
 }
 
+/// What the last report from `target_id` says about the secret's ACTIVE generation (R27): applied
+/// at that generation, failed since it became active, or not reported yet. A failed report keeps the
+/// row's older generation, so freshness is judged by time. Errors when there is no row to read.
+pub fn deployment_outcome(
+    conn: &Connection,
+    entry_id: &str,
+    field: &str,
+    target_id: &str,
+) -> Result<Outcome, String> {
+    let row: Option<(String, bool, bool)> = conn
+        .query_row(
+            "SELECT d.result, d.generation = g.generation,
+                    COALESCE(d.checked_at >= COALESCE(g.activated_at, ''), 0)
+             FROM deployment_state d
+             JOIN credential_generations g
+               ON g.entry_id = d.entry_id AND g.field = d.field AND g.state = 'active'
+             WHERE d.entry_id = ?1 AND d.field = ?2 AND d.target_id = ?3",
+            params![entry_id, field, target_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(match row {
+        Some((result, true, _)) if result == "applied" => Outcome::Ok,
+        Some((result, _, true)) if result.starts_with("failed:") => Outcome::Failed(result),
+        _ => Outcome::Offline,
+    })
+}
+
 /// Every deployment row, newest check first: what each node last reported for each secret.
 pub fn deployment_state_all(conn: &Connection) -> Result<Vec<Value>, String> {
     let mut stmt = conn
@@ -735,5 +765,47 @@ mod tests {
         let rows = deployment_state(&conn, "entry-1").unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows[0]["applied_sha256"].is_null() || rows[1]["applied_sha256"].is_null());
+    }
+
+    #[test]
+    fn only_the_active_generation_applied_counts_and_only_a_newer_failure_counts() {
+        let conn = db();
+        let v1 = json!({ "id": "entry-1", "api_key": "k1" });
+        record_save(
+            &conn,
+            &BTreeMap::new(),
+            std::slice::from_ref(&v1),
+            "2026-10-14T01:00:00Z",
+        )
+        .unwrap();
+        let report = |at: &str, ok: bool| {
+            let result = if ok { "applied" } else { "failed: validate" };
+            record_deployment(
+                &conn, "entry-1", "api_key", "n/t", "aa", at, ok, result, None,
+            )
+            .unwrap();
+        };
+        let outcome = || deployment_outcome(&conn, "entry-1", "api_key", "n/t").unwrap();
+        // No row yet: not reported.
+        assert_eq!(outcome(), Outcome::Offline);
+        report("2026-10-14T02:00:00Z", true);
+        assert_eq!(outcome(), Outcome::Ok);
+        report("2026-10-14T03:00:00Z", false);
+        assert_eq!(outcome(), Outcome::Failed("failed: validate".into()));
+        report("2026-10-14T04:00:00Z", true);
+        // A new value: what was applied is the old one now.
+        record_save(
+            &conn,
+            &BTreeMap::from([("entry-1".to_string(), v1)]),
+            &[json!({ "id": "entry-1", "api_key": "k2" })],
+            "2026-10-15T00:00:00Z",
+        )
+        .unwrap();
+        assert_eq!(outcome(), Outcome::Offline);
+        // A failure from before the new value says nothing about it; one from after does.
+        report("2026-10-14T05:00:00Z", false);
+        assert_eq!(outcome(), Outcome::Offline);
+        report("2026-10-15T00:00:00Z", false);
+        assert!(matches!(outcome(), Outcome::Failed(_)));
     }
 }
