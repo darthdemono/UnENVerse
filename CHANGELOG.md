@@ -4,6 +4,8 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 
 ## Unreleased
 
+## 0.85.0 (2026-12-22)
+
 ### Added
 
 - **Script recipes (R28).** The book shows how EltePortal, Dossify, VS Code and Ansible read a secret from the vault. A design record for recovery phrases and codes (ADR-0176) is in the book for review.
