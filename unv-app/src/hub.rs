@@ -160,6 +160,12 @@ pub fn record_results(
     let Ok(conn) = open_db(db_path, key) else {
         return;
     };
+    // What the vault holds now, so a late report of old bytes is not taken for the new value.
+    let live = vault_core::load_vault(&conn)
+        .ok()
+        .flatten()
+        .map(|v| crate::exposure::current_map(&v))
+        .unwrap_or_default();
     for r in results.iter().take(64) {
         let details = serde_json::json!({
             "node": node.id,
@@ -180,7 +186,7 @@ pub fn record_results(
             &details,
             Some(&format!("node:{}", node.name)),
         );
-        record_deployments(&conn, node, r);
+        record_deployments(&conn, &live, node, r);
         // The run that followed this push (R12): done, or waiting for its next send.
         let _ = vault_core::ops::deploy_result(
             &conn,
@@ -195,9 +201,15 @@ pub fn record_results(
 
 /// Writes what a node reported into `deployment_state` (R12): for each secret whose exact value was
 /// in the file it applied, the outcome on that target. The secrets come from the history snapshot of
-/// the same bytes (recorded before the push), so nothing here reads a value. A hash with no snapshot
-/// writes nothing.
-fn record_deployments(conn: &vault_core::SqlConnection, node: &NodeRecord, r: &ApplyResult) {
+/// the same bytes (recorded before the push). A hash with no snapshot writes nothing, and neither does
+/// a secret whose value in those bytes the vault no longer holds: the row is stamped with the active
+/// generation, so a report delayed past a rotation would otherwise let the old credential be revoked.
+fn record_deployments(
+    conn: &vault_core::SqlConnection,
+    live: &std::collections::BTreeMap<String, vault_core::blast::CurrentEntry>,
+    node: &NodeRecord,
+    r: &ApplyResult,
+) {
     let Ok(metas) = vault_core::config_history::find_by_sha(conn, &r.sha256, 1) else {
         return;
     };
@@ -219,6 +231,7 @@ fn record_deployments(conn: &vault_core::SqlConnection, node: &NodeRecord, r: &A
     for e in exposed
         .iter()
         .filter(|e| !e.field.starts_with("version_history"))
+        .filter(|e| live.get(&e.entry_id).is_some_and(|c| c.fps.contains(&e.fp)))
     {
         let _ = vault_core::lifecycle::record_deployment(
             conn,

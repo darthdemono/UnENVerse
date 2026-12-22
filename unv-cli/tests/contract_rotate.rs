@@ -299,6 +299,7 @@ fn status_with_no_runs_says_so_and_a_successful_run_prints_its_outcome() {
         "{}",
         o.stdout
     );
+    assert!(o.stdout.contains("--resume "), "{}", o.stdout);
 }
 
 #[test]

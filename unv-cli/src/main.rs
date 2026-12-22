@@ -389,8 +389,9 @@ enum Commands {
     ///
     /// The old credential stays valid until the end. `plan` shows the steps without changing
     /// anything, `run` does them, `status` lists runs. A run interrupted by a crash or a lock
-    /// resumes with `run --resume <id>`. A response lost after a destructive call is never
-    /// retried: the run stops as `needs_attention`.
+    /// resumes with `run --resume <id>`, and so does one still waiting for node hosts to report
+    /// the new value. A response lost after a destructive call is never retried: the run stops as
+    /// `needs_attention`.
     Rotate {
         #[command(subcommand)]
         cmd: RotateCmd,

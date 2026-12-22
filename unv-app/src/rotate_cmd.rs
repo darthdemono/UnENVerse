@@ -6,19 +6,21 @@
 //!
 //! An entry is rotated in place: its secret field takes the new value as the next generation (the
 //! old value stays in the entry's version history) and `rotation.token_id` follows the credential.
-//! With no consumers named the old credential is left valid (`revocation_pending`) unless
-//! `--revoke-now` says nothing else uses it.
+//! The old credential is left valid (`revocation_pending`) unless `--revoke-now` is given. With
+//! `--revoke-now` every node target that has reported this secret must first report the new value;
+//! until then the run stays pending and `--resume` finishes it.
 
-use crate::access::Access;
+use crate::access::{default_db_path, Access};
 use crate::data;
 use crate::error::{CliError, CliResult};
 use crate::issuer_cloudflare::Cloudflare;
 use crate::issuer_postgres::Postgres;
 use crate::out;
+use crate::rotate_consumers::NodeConsumers;
 use serde_json::{json, Value};
 use vault_core::rotation::{
-    self, Class, Consumers, Credential, Engine, EntryStore, IssuerConnector, Outcome, Policy,
-    RevokeRule, RollbackRule, Run, RunStore, SqlStore, Status,
+    self, Class, Credential, Engine, EntryStore, IssuerConnector, Policy, RevokeRule, RollbackRule,
+    Run, RunStore, SqlStore, Status, Step,
 };
 
 pub const CLOUDFLARE_BASE: &str = "https://api.cloudflare.com/client/v4";
@@ -125,24 +127,6 @@ impl EntryStore for VaultEntry<'_> {
             e[&field] = json!(prev.value);
             e["rotation"] = json!({ "token_id": prev.id });
         })
-    }
-}
-
-/// Consumers are not wired to node targets yet: nothing is deployed, so nothing can be checked.
-struct NoConsumers;
-
-impl Consumers for NoConsumers {
-    fn required(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn deploy(&mut self, _: &str, _: &Credential, _: u64) -> Outcome {
-        Outcome::Ok
-    }
-    fn check(&mut self, _: &str) -> Outcome {
-        Outcome::Ok
-    }
-    fn redeploy_previous(&mut self, _: &str) -> Outcome {
-        Outcome::Ok
     }
 }
 
@@ -274,8 +258,9 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
         ),
         None => None,
     };
-    let id = match &resumed {
-        Some(r) => r.old_id.clone(),
+    // Asked before anything else about the entry, so a missing id is the first thing reported.
+    let new_old_id = match resumed {
+        Some(_) => String::new(),
         None => token_id(&vault, idx, o)?,
     };
     let provider = data::provider_of(entry).to_string();
@@ -293,23 +278,31 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
     let generation = entry["version_history"]
         .as_array()
         .map_or(1, |h| h.len() as u64 + 2);
+    let revoke = if o.revoke_now {
+        RevokeRule::AfterAllChecked
+    } else {
+        RevokeRule::Never
+    };
     let mut run = match resumed {
-        Some(run) => run,
-        None => Run::plan(
-            &vault_core::new_uuid()[..8],
-            &provider,
-            generation,
-            class_of(o),
-            Policy {
-                revoke: if o.revoke_now {
-                    RevokeRule::AfterAllChecked
-                } else {
-                    RevokeRule::Never
+        Some(mut run) => {
+            run.reopen(revoke); // changes a pending revocation only
+            run
+        }
+        None => {
+            let mut run = Run::plan(
+                &vault_core::new_uuid()[..8],
+                &provider,
+                generation,
+                class_of(o),
+                Policy {
+                    revoke,
+                    rollback: RollbackRule::RestoreOnFailure,
                 },
-                rollback: RollbackRule::RestoreOnFailure,
-            },
-            &id,
-        ),
+                &new_old_id,
+            );
+            run.field = o.field.to_string();
+            run
+        }
     };
     if run.is_finished() {
         return Err(CliError::conflict(format!(
@@ -317,11 +310,44 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
             run.id, run.status
         )));
     }
+    if !run.field.is_empty() && run.field != o.field {
+        return Err(CliError::invalid(format!(
+            "Run {} rotates the field {}: pass --field {}",
+            run.id, run.field, run.field
+        )));
+    }
+    // Once a run has stored its new value, the entry holds that credential and not the old one.
+    let id = if run.step > Step::Committing {
+        let held = entry["rotation"]["token_id"].as_str();
+        if provider != run.entry || held != run.new_id.as_deref() {
+            return Err(CliError::conflict(format!(
+                "'{provider}' no longer holds the credential run {} created; revoke the old one at the issuer",
+                run.id
+            )));
+        }
+        held.unwrap_or_default().to_string()
+    } else {
+        run.old_id.clone()
+    };
     let manager = Credential {
         id: id.clone(),
         value,
     };
     let mut issuer = connector(o, manager)?;
+    // A resume with another --issuer would ask the wrong service to revoke the credential.
+    if run.step != Step::Planned && !issuer.capabilities().contains(&run.class) {
+        return Err(CliError::invalid(format!(
+            "Run {} was started with another issuer or without --allow-roll: pass the same options",
+            run.id
+        )));
+    }
+    let entry_id = entry["id"].as_str().unwrap_or("");
+    let mut consumers = NodeConsumers::new(
+        &conn,
+        entry_id,
+        o.field,
+        default_db_path().with_file_name("nodes.json"),
+    );
     let mut store_entry = VaultEntry::new(access, o.entry, o.field, &id);
     let mut store = SqlStore { conn: &conn };
     let gen = || {
@@ -331,7 +357,7 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
     };
     Engine {
         issuer: issuer.as_mut(),
-        consumers: &mut NoConsumers,
+        consumers: &mut consumers,
         entry: &mut store_entry,
         store: &mut store,
         generate: &gen,
@@ -343,6 +369,12 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
     out::ok("rotate.run", summary, || {
         println!("Run {}: {:?}", run.id, run.status);
         println!("  step {:?}, revoked: {}", run.step, run.revoked);
+        for (consumer, state) in &run.consumers {
+            println!("  {consumer}: {state}");
+        }
+        if matches!(run.status, Status::RevocationPending(_)) && !run.revoked {
+            println!("  {}", resume_hint(o, &run.id));
+        }
     });
     match run.status {
         Status::Succeeded | Status::RevocationPending(_) => Ok(()),
@@ -351,6 +383,21 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
         }
         Status::Running => Ok(()),
     }
+}
+
+/// The command that finishes a pending revocation, with the options that must match this run's.
+fn resume_hint(o: &Opts<'_>, run: &str) -> String {
+    let mut extra = String::new();
+    if o.issuer != "cloudflare" {
+        extra = format!(" --issuer {} (and the same --pg- options)", o.issuer);
+    }
+    if o.field != "api_key" {
+        extra = format!(" --field {}{extra}", o.field);
+    }
+    format!(
+        "Once every consumer has the new value: unv rotate run '{}' --resume {run} --revoke-now{extra}",
+        o.entry
+    )
 }
 
 pub fn status(access: &Access, run: Option<&str>) -> CliResult {
@@ -375,4 +422,36 @@ pub fn status(access: &Access, run: Option<&str>) -> CliResult {
         },
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_resume_hint_repeats_the_options_that_must_match() {
+        let mut o = Opts {
+            entry: "Edge",
+            issuer: "cloudflare",
+            field: "api_key",
+            token_id: None,
+            base_url: None,
+            allow_roll: false,
+            revoke_now: false,
+            resume: None,
+            pg: PgOpts::default(),
+        };
+        let hint = resume_hint(&o, "ab12");
+        assert!(
+            hint.ends_with("unv rotate run 'Edge' --resume ab12 --revoke-now"),
+            "{hint}"
+        );
+        o.issuer = "postgres";
+        o.field = "api_secret";
+        let hint = resume_hint(&o, "ab12");
+        assert!(
+            hint.ends_with("--field api_secret --issuer postgres (and the same --pg- options)"),
+            "{hint}"
+        );
+    }
 }
