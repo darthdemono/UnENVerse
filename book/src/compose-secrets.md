@@ -94,3 +94,22 @@ reports `written`, `validated`, `reloaded` and `checked` separately.
 `owner` is numeric (`uid` or `uid:gid`); giving a file to another user needs a node running as root.
 Rotating the database account is still a separate step (section 5): revoke the old value only after
 the service is healthy with the new one.
+
+## 7. Rotate and revoke once every host has the new value
+
+`unv rotate run <entry> --revoke-now` issues the new credential, stores it (the hub then pushes it
+like any other save) and revokes the old one only when every node target that has reported this
+secret reports the new value. Run it on the machine that holds the vault and its `nodes.json`, not
+against a remote server. While a host has not reported, the run stays `revocation_pending` and the
+old credential stays valid. Finish it with the same entry and options:
+
+```sh
+unv rotate status
+unv rotate run <entry> --resume <id> --revoke-now
+```
+
+- A host that reports a failure for the new value stops the run as `needs_attention`. Nothing is
+  revoked: fix the host, then revoke the old credential at the issuer yourself.
+- Targets of a revoked node are not waited for. A target you removed from a node that is still
+  enrolled is, so that run stays pending; revoke the old credential at the issuer.
+- A secret no node has ever reported has nothing to wait for, and `--revoke-now` revokes at once.

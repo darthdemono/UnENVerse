@@ -2,6 +2,16 @@
 
 All notable changes to UnENVerse, newest first, compiled from the development session notes. Before the rename to UnENVerse (2026-10-09) the product was called EnvVault, the command `envv` and the server `envv-server`.
 
+## Unreleased
+
+### Added
+
+- **Rotation waits for node hosts (R27).** `unv rotate run --revoke-now` now revokes the old credential only after every node target that has reported this secret reports the new value; until then the run stays `revocation_pending`, and `unv rotate run <entry> --resume <id> --revoke-now` finishes it. A host that fails the new value stops the run as `needs_attention` with the old credential still valid. Targets of revoked nodes are not waited for.
+
+### Fixed
+
+- A node's report of an earlier file, delivered after the value had changed, is no longer recorded as a deployment of the new value.
+
 ## 0.84.0 (2026-11-21)
 
 ### Added
