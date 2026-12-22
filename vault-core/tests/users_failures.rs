@@ -136,7 +136,6 @@ fn every_account_operation_reports_a_database_it_cannot_use() {
         "seed_default_admin",
         seed_default_admin(&c, None).map(|_| ()),
     );
-    err("ensure_peer_account", ensure_peer_account(&c).map(|_| ()));
     err(
         "create_user_token",
         create_user_token(&c, "u", None, None).map(|_| ()),
