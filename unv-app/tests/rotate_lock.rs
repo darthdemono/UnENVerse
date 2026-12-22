@@ -59,7 +59,7 @@ fn cloudflare(state: Arc<Mutex<Issuer>>) -> String {
                     let n = s.names.len();
                     json!({ "id": format!("made-{n}"), "value": format!("issued-value-{n}-{n}") })
                 }
-                "GET /user/tokens?per_page=50" => json!(s
+                "GET /user/tokens?page=1&per_page=50" => json!(s
                     .names
                     .iter()
                     .map(|n| json!({ "name": n }))
