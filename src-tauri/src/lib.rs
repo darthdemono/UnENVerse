@@ -506,6 +506,15 @@ mod commands {
         pub enabled: bool,
         pub serving: bool,
         pub socket: String,
+        /// The last programs that asked, oldest first. Empty where the bridge does not run.
+        pub recent: Vec<BridgeCaller>,
+    }
+
+    /// One request to the bridge: when, and the asking process where the system tells.
+    #[derive(serde::Serialize)]
+    pub struct BridgeCaller {
+        pub at: String,
+        pub pid: Option<i32>,
     }
 
     #[tauri::command]
@@ -513,14 +522,23 @@ mod commands {
         app: AppHandle<R>,
         bridge: State<BridgeState>,
     ) -> Result<BridgeStatus, String> {
+        let server = bridge.0.lock().map_err(|_| "Bridge state lock poisoned")?;
+        #[cfg(unix)]
+        let recent = server
+            .iter()
+            .flat_map(|s| s.recent())
+            .map(|s| BridgeCaller {
+                at: s.at,
+                pid: s.pid,
+            })
+            .collect();
+        #[cfg(not(unix))]
+        let recent = Vec::new();
         Ok(BridgeStatus {
             enabled: bridge_enabled(&app),
-            serving: bridge
-                .0
-                .lock()
-                .map_err(|_| "Bridge state lock poisoned")?
-                .is_some(),
+            serving: server.is_some(),
             socket: unv_app::bridge::socket_path().display().to_string(),
+            recent,
         })
     }
 
