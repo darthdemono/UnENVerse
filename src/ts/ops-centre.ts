@@ -8,6 +8,7 @@
  * `html` template, because names come from the vault.
  */
 import { html, setHtml } from './html';
+import { initRotationReview, refreshRotations } from './rotation-review';
 import { showConfirm, showToast } from './utils';
 import { invokeTauri, isTauri } from './tauri';
 
@@ -192,6 +193,7 @@ export async function refreshOperations(): Promise<void> {
     const o = await invokeTauri<Overview>('operations_overview');
     setHtml($('ops-list'), render(o));
     say(summary(o));
+    await refreshRotations();
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     setHtml($('ops-list'), '');
@@ -218,6 +220,7 @@ export function initOpsCentre(): void {
   const refresh = document.getElementById('ops-refresh-btn');
   const list = document.getElementById('ops-list');
   if (!refresh || !list) return;
+  initRotationReview();
   // Assignment, not addEventListener: panes are initialised again (invariant 9).
   refresh.onclick = () => void refreshOperations();
   list.onclick = (e) => {
