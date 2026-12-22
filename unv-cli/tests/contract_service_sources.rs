@@ -209,3 +209,50 @@ fn aws_without_the_feature_says_the_build_has_no_aws_support() {
     assert_ne!(o.code, 0);
     assert!(o.all().contains("no AWS support"), "{}", o.all());
 }
+
+#[cfg(feature = "aws")]
+#[test]
+fn aws_takes_its_keys_and_region_from_a_profile_and_refuses_an_sso_one() {
+    let v = Vault::new("awsprofile");
+    let base = http::serve(|req| {
+        let signed = req.header("authorization").unwrap_or("");
+        if !signed.contains("Credential=profile-id/") || !signed.contains("/ap-south-1/") {
+            return (403, "{}".into());
+        }
+        match req.header("x-amz-target").unwrap_or("") {
+            "secretsmanager.ListSecrets" => (
+                200,
+                r#"{"SecretList":[{"Name":"db","ARN":"arn-db"}]}"#.into(),
+            ),
+            _ => (
+                200,
+                r#"{"SecretString":"from-the-profile-0001","VersionId":"v1"}"#.into(),
+            ),
+        }
+    });
+    let creds = v.db().with_file_name("credentials");
+    std::fs::write(
+        &creds,
+        "[work]\naws_access_key_id = profile-id\naws_secret_access_key = fake-profile-key\nregion = ap-south-1\n[sso]\nsso_session = corp\n",
+    )
+    .unwrap();
+    let none = v.db().with_file_name("absent");
+    let mut env = vec![
+        ("AWS_ACCESS_KEY_ID", ""),
+        ("AWS_REGION", ""),
+        ("AWS_DEFAULT_REGION", ""),
+        ("AWS_CONFIG_FILE", none.to_str().unwrap()),
+        ("AWS_SHARED_CREDENTIALS_FILE", creds.to_str().unwrap()),
+        ("AWS_PROFILE", "work"),
+    ];
+    let args = ["import-service", "aws-sm", "--endpoint", base.as_str()];
+    let o = v.run_env(&env, &args);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(!o.all().contains("from-the-profile-0001"), "{}", o.all());
+
+    env.pop();
+    env.push(("AWS_PROFILE", "sso"));
+    let o = v.run_env(&env, &args);
+    assert_ne!(o.code, 0);
+    assert!(o.all().contains("sso_session"), "{}", o.all());
+}

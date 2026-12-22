@@ -842,21 +842,47 @@ pub fn resolve(
         })),
         #[cfg(feature = "aws")]
         "aws-sm" | "aws-ssm" => {
+            let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+            let home = dirs::home_dir();
+            let profile = || {
+                crate::service_aws::shared_profile(&env, home.as_deref())
+                    .map_err(crate::error::CliError::invalid)
+            };
+            let from_env = |names: &[&str], field| credential(access, names, None, field);
             let keys = if let Some(entry) = &args.identity_entry {
                 crate::service_aws::AwsKeys {
                     access_key: credential(access, &[], Some(entry), "api_key")?,
                     secret_key: credential(access, &[], Some(entry), "api_secret")?,
-                    session_token: std::env::var("AWS_SESSION_TOKEN").ok(),
+                    session_token: env("AWS_SESSION_TOKEN"),
                 }
             } else {
-                crate::service_aws::AwsKeys {
-                    access_key: credential(access, &["AWS_ACCESS_KEY_ID"], None, "api_key")?,
-                    secret_key: credential(access, &["AWS_SECRET_ACCESS_KEY"], None, "api_secret")?,
-                    session_token: std::env::var("AWS_SESSION_TOKEN").ok(),
+                // Environment keys beat a profile, the order the AWS CLI uses.
+                let shared = if env("AWS_ACCESS_KEY_ID").is_some() {
+                    None
+                } else {
+                    crate::service_aws::profile_keys(&profile()?)
+                        .map_err(crate::error::CliError::invalid)?
+                };
+                match shared {
+                    Some(keys) => keys,
+                    None => crate::service_aws::AwsKeys {
+                        access_key: from_env(&["AWS_ACCESS_KEY_ID"], "api_key")?,
+                        secret_key: from_env(&["AWS_SECRET_ACCESS_KEY"], "api_secret")?,
+                        session_token: env("AWS_SESSION_TOKEN"),
+                    },
                 }
             };
+            let region = match args
+                .region
+                .clone()
+                .or_else(|| env("AWS_REGION"))
+                .or_else(|| env("AWS_DEFAULT_REGION"))
+            {
+                Some(region) => Some(region),
+                None => profile()?.remove("region"),
+            };
             let opts = crate::service_aws::AwsOptions {
-                region: need(&args.region, "region", svc)?,
+                region: need(&region, "region", svc)?,
                 endpoint: args.endpoint.clone(),
                 keys,
                 include_previous: args.include_previous,
