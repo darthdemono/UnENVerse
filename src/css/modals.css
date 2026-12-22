@@ -120,6 +120,27 @@
   margin-bottom: 4px;
 }
 
+/* A new API key or password opens on eight fields at most (R15); the rest join "More options".
+   Editing opens the fold, so a filled value is never hidden. */
+#key-modal:has(#f-secret-type > option:is([value='api_key'], [value='password']):checked):has(
+    #f-more:not([open])
+  )
+  :is(
+    #f-role-row,
+    #f-extra-vars-section,
+    #f-name-preview-group,
+    #f-auth-row,
+    #f-cburl-group,
+    #f-recipe-group,
+    #f-sites-group,
+    #f-site-family-group,
+    #f-scopes-group,
+    #f-env-prefixes-group,
+    #f-user-agent-group
+  ) {
+  display: none;
+}
+
 .form-section-title {
   margin: 0;
   font-family: var(--font-mono);
