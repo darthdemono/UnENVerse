@@ -1,0 +1,12 @@
+{
+  "identifier": "io.unenverse.uitest",
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "capabilities": [
+        "default",
+        { "identifier": "ui-test", "windows": ["main"], "permissions": ["mcp-bridge:default"] }
+      ]
+    }
+  }
+}

@@ -3232,7 +3232,15 @@ pub fn run() {
     // closure, so the lock lasts until the app ends.)
     let watch_dir =
         data_dir.filter(|_| matches!(_instance, Some(single_instance::Claim::First(_))));
-    register(tauri::Builder::default())
+    let builder = register(tauri::Builder::default());
+    // Loopback only: the bridge drives the window and calls commands without any check of its own.
+    #[cfg(feature = "ui-test")]
+    let builder = builder.plugin(
+        tauri_plugin_mcp_bridge::Builder::new()
+            .bind_address("127.0.0.1")
+            .build(),
+    );
+    builder
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Restore the window where the user left it.
