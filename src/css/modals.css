@@ -122,7 +122,7 @@
 
 /* A new API key or password opens on eight fields at most (R15); the rest join "More options".
    Editing opens the fold, so a filled value is never hidden. */
-#key-modal:has(#f-secret-type > option:is([value='api_key'], [value='password']):checked):has(
+#key-modal:has(#f-secret-type > option:is([value="api_key"], [value="password"]):checked):has(
     #f-more:not([open])
   )
   :is(
