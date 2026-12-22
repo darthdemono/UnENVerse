@@ -112,6 +112,17 @@ test.describe('add form', () => {
   }
 });
 
+// Bug: an inline grey on every status line beat the ok/warn/err colours, so results were unreadable.
+test('a tool status line takes its state colour', async ({ page }) => {
+  await boot(page, { onboardingCompleted: true });
+  const colour = await page.evaluate(() => {
+    const e = document.getElementById('f-recipe-note')!;
+    e.className = 'tool-status ok';
+    return getComputedStyle(e).color;
+  });
+  expect(colour).toBe('rgb(0, 204, 153)');
+});
+
 test.describe('keyboard', () => {
   test('a card icon (role=button) opens the icon picker on Enter, like a button would', async ({
     page,
