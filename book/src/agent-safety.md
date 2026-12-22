@@ -50,6 +50,8 @@ ssh host
 
 The agent signs and never returns a private key; it refuses everything except listing keys and signing. Each signature is an audit row naming the key and the calling process. Encrypted keys and other algorithms are skipped and reported. Unix only.
 
+Once the vault serves a key, the file in `~/.ssh` is only something to steal. `unv scan` lists the files there that hold a private key the vault already has; delete them.
+
 ## Decoys that show a thief at work
 
 ```sh
