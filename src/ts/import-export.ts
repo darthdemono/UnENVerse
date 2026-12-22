@@ -29,8 +29,11 @@ import { html, setHtml } from './html';
 
 // ── Copy All / Export As ──────────────────────────────────────────────────
 
+/** Decoys stay out of anything that leaves as real credentials; the JSON backup keeps them. */
+const real = (entries: VaultEntry[]) => entries.filter((e) => !e.canary);
+
 export function copyAll(fmt: string) {
-  const keys = sorted(getFiltered());
+  const keys = real(sorted(getFiltered()));
   // `full` is **refused** vault-wide, the same way the CLI refuses a vault-wide
   // export to stdout (Phase 14). One entry's metadata on the clipboard is a
   // convenience; every entry's — purposes, projects, tags, rotation dates — is a
@@ -70,7 +73,7 @@ export function backupIters(kdf: Record<string, unknown>): number {
 }
 
 export async function exportAs(fmt: string) {
-  const keys = st.vault.api_keys;
+  const keys = real(st.vault.api_keys);
   const content =
     fmt === 'yaml'
       ? Exporter.yaml(keys)
@@ -155,7 +158,7 @@ export async function downloadText(content: string, filename: string, okMsg: str
 
 /** Kubernetes Secret manifest (stringData — values kept readable, not base64). */
 export function exportK8sSecret(name = 'unenverse') {
-  const keys = st.vault.api_keys;
+  const keys = real(st.vault.api_keys);
   const lines = [
     'apiVersion: v1',
     'kind: Secret',
@@ -170,7 +173,7 @@ export function exportK8sSecret(name = 'unenverse') {
 
 /** Terraform .tfvars — variable = "value" pairs. */
 export function exportTfvars() {
-  const keys = st.vault.api_keys;
+  const keys = real(st.vault.api_keys);
   const lines = keys.map(
     (e) => `${primaryEnvName(e, { case: 'lower' })} = ${JSON.stringify(e.api_key)}`,
   );

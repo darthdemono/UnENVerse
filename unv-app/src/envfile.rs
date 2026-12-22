@@ -768,12 +768,11 @@ pub fn export_vault(
 ) -> CliResult {
     let vault = access.load_vault()?;
     let mut list = data::entries(&vault);
-    // A decoy is never part of a real export (R33).
-    list.retain(|e| !crate::canary_cmd::is_canary(e));
-
     if let Some(proj) = project {
         list = data::entries_in_project(&vault, proj);
     }
+    // A decoy is never part of a real export (R33). After the project filter, which starts over.
+    list.retain(|e| !crate::canary_cmd::is_canary(e));
 
     // Same rule as `project export`: values reach a file, never stdout.
     if out.is_none() && !crate::out::revealing() && format != "json" {

@@ -15,6 +15,7 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 ### Fixed
 
 - A rotation stopped between sending a create or a roll and storing the answer (a crash, a vault locked by another writer) no longer sends it again on resume. A new token the vault could not store is written to an owner-only file.
+- Canary decoys no longer leave the vault as real credentials. `unv export --project`, the CXF export and the desktop's exports and copy-all now leave them out; the JSON backup still keeps them.
 - **Open to LAN** no longer creates a user account. If nobody can sign in yet, the app says so and you add one in the Users panel.
 - An empty vault says it is empty once, not twice.
 - Status lines in Tools show their success, warning and error colours again; they were drawn in a dark grey that was hard to read.
