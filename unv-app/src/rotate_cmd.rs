@@ -510,9 +510,8 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
         if !run.consumers.is_empty() {
             let checked = run.consumers.values().filter(|s| *s == "checked").count();
             println!(
-                "  consumers checked: {checked} of {} (details: unv rotate status {})",
-                run.consumers.len(),
-                run.id
+                "  consumers checked: {checked} of {} (details: unv rotate status)",
+                run.consumers.len()
             );
         }
         if matches!(run.status, Status::RevocationPending(_)) && !run.revoked {
