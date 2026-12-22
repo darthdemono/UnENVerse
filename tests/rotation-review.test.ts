@@ -160,10 +160,35 @@ describe('Rotation review', () => {
     expect(revokes()).toEqual([{ run: 'ab12', overrideChecks: '' }]);
 
     (window as unknown as { __TAURI__: { core: { invoke: () => Promise<never> } } }).__TAURI__ = {
+      // IPC can reject with a bare string, so the panel has to show one.
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
       core: { invoke: () => Promise.reject('plain text failure') },
     };
     await m.refreshRotations();
     expect(list().textContent).toContain('could not be read: plain text failure');
+
+    // A revoke rejected with a bare string is shown too, and a text box whose button has gone is inert.
+    (
+      window as unknown as { __TAURI__: { core: { invoke: (cmd: string) => Promise<unknown> } } }
+    ).__TAURI__ = {
+      core: {
+        invoke: async (cmd: string) => {
+          if (cmd === 'rotation_review') return runs;
+          // eslint-disable-next-line @typescript-eslint/only-throw-error
+          throw 'bare refusal';
+        },
+      },
+    };
+    await m.refreshRotations();
+    list().querySelector('[data-rot-override]')!.remove();
+    list()
+      .querySelector('[data-rot-typed]')!
+      .dispatchEvent(new Event('input', { bubbles: true }));
+    runs = [run({ can_revoke: true })];
+    await m.refreshRotations();
+    button('[data-rot-revoke]').click();
+    await flush();
+    expect(toasts).toContain('Not revoked: bare refusal');
 
     list().remove();
     m.initRotationReview();
