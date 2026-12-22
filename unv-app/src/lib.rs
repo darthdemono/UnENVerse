@@ -73,6 +73,7 @@ pub mod release;
 pub mod render;
 pub mod reset_cmd;
 pub mod rotate_cmd;
+mod rotate_consumers;
 pub mod sandbox;
 pub mod scan;
 #[cfg(feature = "aws")]
