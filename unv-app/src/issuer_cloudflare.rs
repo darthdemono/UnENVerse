@@ -75,6 +75,36 @@ impl Cloudflare {
         self
     }
 
+    /// Looks for a token by name on every page of the list. Stopping at the first page answered
+    /// "not created" for a token further down, and the run then created it a second time.
+    fn find_by_name(&self, name: &str) -> Reconcile {
+        // A bound, so a server that never reports a last page cannot loop for ever.
+        for page in 1..=200 {
+            let Reply::Ok(v) = self.call(
+                reqwest::Method::GET,
+                &format!("/user/tokens?page={page}&per_page=50"),
+                &self.manager.value,
+                None,
+            ) else {
+                return Reconcile::Unknown;
+            };
+            let Some(list) = v["result"].as_array() else {
+                return Reconcile::Unknown;
+            };
+            if list.iter().any(|t| t["name"] == name) {
+                return Reconcile::Done;
+            }
+            let last = match v["result_info"]["total_pages"].as_u64() {
+                Some(total) => page >= total,
+                None => list.len() < 50,
+            };
+            if last {
+                return Reconcile::NotDone;
+            }
+        }
+        Reconcile::Unknown
+    }
+
     fn rejected(status: u16, what: &str) -> IssuerError {
         IssuerError::Rejected(format!("Cloudflare answered HTTP {status} to {what}"))
     }
@@ -174,24 +204,7 @@ impl IssuerConnector for Cloudflare {
 
     fn reconcile(&mut self, step: &StepKind, name: &str) -> Result<Reconcile, IssuerError> {
         match step {
-            StepKind::Create => match self.call(
-                reqwest::Method::GET,
-                "/user/tokens?per_page=50",
-                &self.manager.value,
-                None,
-            ) {
-                Reply::Ok(v) => Ok(
-                    if v["result"]
-                        .as_array()
-                        .is_some_and(|l| l.iter().any(|t| t["name"] == name))
-                    {
-                        Reconcile::Done
-                    } else {
-                        Reconcile::NotDone
-                    },
-                ),
-                _ => Ok(Reconcile::Unknown),
-            },
+            StepKind::Create => Ok(self.find_by_name(name)),
             // `name` is the token id for a revoke.
             StepKind::Revoke => match self.call(
                 reqwest::Method::GET,
@@ -276,12 +289,23 @@ mod tests {
                         json!({"success": true, "result": {"status": "active"}}),
                     )
                 } else if method == "GET" && path.starts_with("/user/tokens?") {
+                    let page: usize = path
+                        .split(['?', '&'])
+                        .find_map(|p| p.strip_prefix("page="))
+                        .and_then(|p| p.parse().ok())
+                        .unwrap_or(1);
                     let list: Vec<Value> = st
                         .tokens
                         .iter()
+                        .skip((page - 1) * 50)
+                        .take(50)
                         .map(|(id, (n, _))| json!({"id": id, "name": n}))
                         .collect();
-                    (200, json!({"success": true, "result": list}))
+                    let pages = st.tokens.len().div_ceil(50);
+                    (
+                        200,
+                        json!({"success": true, "result": list, "result_info": {"total_pages": pages}}),
+                    )
                 } else if method == "GET" {
                     let id = path.rsplit('/').next().unwrap();
                     match st.tokens.get(id) {
@@ -453,6 +477,51 @@ mod tests {
         assert!(st.tokens.values().any(|(n, _)| n == "unv:Cloudflare:g2:r1"));
         assert!(!st.log.iter().any(|l| l.starts_with("DELETE")));
         assert_eq!(entry.0.id, "old");
+    }
+
+    #[test]
+    fn a_lost_create_listed_on_a_later_page_is_found_and_not_made_twice() {
+        let (run, state, _) = rotate(Class::CreateOverlapping, |s| {
+            // Sorted before "tok1", so the new token is on the second page.
+            for i in 0..60 {
+                s.tokens
+                    .insert(format!("a{i:02}"), ("other".into(), format!("v{i}")));
+            }
+            s.lose_after.push("POST /user/tokens".into());
+        });
+        assert!(
+            matches!(run.status, Status::NeedsAttention(_)),
+            "{:?}",
+            run.status
+        );
+        let st = state.lock().unwrap();
+        assert_eq!(st.log.iter().filter(|l| l.starts_with("POST")).count(), 1);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_to_the_end_is_unknown_not_absent() {
+        let reconcile = |raw: &str, second: Option<u16>| {
+            let (mut issuer, _, _) = connector(|s| {
+                if let Some(code) = second {
+                    s.forced
+                        .push(("GET /user/tokens?page=2".into(), code, "{}".into()));
+                }
+                s.forced
+                    .push(("GET /user/tokens?page=".into(), 200, raw.into()));
+            });
+            issuer.reconcile(&StepKind::Create, "wanted").unwrap()
+        };
+        let two_pages = r#"{"success":true,"result":[],"result_info":{"total_pages":2}}"#;
+        assert_eq!(reconcile(two_pages, Some(500)), Reconcile::Unknown);
+        assert_eq!(reconcile(two_pages, None), Reconcile::NotDone);
+        assert_eq!(reconcile(r#"{"success":true}"#, None), Reconcile::Unknown);
+        // Without page numbers a short page is the last one, and endless full pages give up.
+        assert_eq!(
+            reconcile(r#"{"success":true,"result":[]}"#, None),
+            Reconcile::NotDone
+        );
+        let full = json!({"success": true, "result": vec![json!({"name": "x"}); 50]}).to_string();
+        assert_eq!(reconcile(&full, None), Reconcile::Unknown);
     }
 
     #[test]
