@@ -41,6 +41,18 @@ fn write_recovery_file(
     Ok(path)
 }
 
+/// A rotation's new credential that the vault could not take (`rotate_cmd`): the same owner-only
+/// file, in the same place.
+pub(crate) fn save_recovery(entry: &str, value: &str) -> Result<std::path::PathBuf, String> {
+    let path = std::env::temp_dir().join(format!(
+        "unv-rotate-recovery-{}.json",
+        vault_core::new_uuid()
+    ));
+    let body = json!({ "entry": entry, "value": value }).to_string();
+    crate::fmt::write_secret_file(&path, &body).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 pub fn refresh(access: &Access, query: &str, yes: bool) -> CliResult {
     let mut vault = access.load_vault()?;
     let idx = find_entry_index(&vault, query)?;

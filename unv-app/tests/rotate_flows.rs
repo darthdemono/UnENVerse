@@ -19,6 +19,7 @@ fn opts<'a>(entry: &'a str) -> Opts<'a> {
         allow_roll: false,
         revoke_now: false,
         resume: None,
+        override_checks: None,
         pg: PgOpts::default(),
     }
 }

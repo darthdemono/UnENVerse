@@ -71,6 +71,7 @@ impl World {
             allow_roll: false,
             revoke_now,
             resume,
+            override_checks: None,
             pg: PgOpts::default(),
         }
     }
@@ -138,7 +139,12 @@ fn revocation_waits_for_every_node_host() {
     })
     .unwrap();
     let mut vault = a.load_vault_or_empty().unwrap();
-    for (id, name) in [("e1", "Edge"), ("e2", "Broken"), ("e3", "Late")] {
+    for (id, name) in [
+        ("e1", "Edge"),
+        ("e2", "Broken"),
+        ("e3", "Late"),
+        ("e4", "Gate"),
+    ] {
         unv_app::data::entries_mut(&mut vault).push(json!({
             "id": id, "provider": name, "api_key": format!("first-value-of-{name}"),
             "price_type": "free", "secretType": "api_key", "categories": [],
@@ -297,6 +303,58 @@ fn revocation_waits_for_every_node_host() {
     rotate_cmd::run(&w.a, &w.opts("Late", Some(&first), true)).unwrap();
     assert_eq!(w.run_of("Late").status, Status::Succeeded);
     assert_eq!(w.revoked(), ["Edge", "Late"]);
+
+    // ── the review screen: the checks as they stand now, and the typed override ──
+    w.report("e4", "web/gate", true);
+    rotate_cmd::run(&w.a, &w.opts("Gate", None, true)).unwrap();
+    let id = w.run_of("Gate").id;
+    let view = rotate_cmd::review(&w.a, Some(&id)).unwrap().remove(0);
+    assert_eq!(
+        (&view["pending"], &view["can_revoke"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(view["checks"][0]["target"], "web/gate");
+    assert_eq!(view["checks"][0]["check"], "waiting");
+    let still = rotate_cmd::finish(&w.a, &id, None).unwrap();
+    assert_eq!(still["status"]["status"], "revocation_pending");
+    let e = rotate_cmd::finish(&w.a, &id, Some("gate")).unwrap_err();
+    assert!(e.message.contains("typed exactly"), "{}", e.message);
+    let mut o = w.opts("Gate", None, true);
+    o.override_checks = Some("Gate");
+    let e = rotate_cmd::run(&w.a, &o).unwrap_err();
+    assert!(e.message.contains("pass --resume"), "{}", e.message);
+    assert_eq!(
+        w.revoked(),
+        ["Edge", "Late"],
+        "nothing was revoked by those"
+    );
+    w.report("e4", "web/gate", false);
+    let view = rotate_cmd::review(&w.a, Some(&id)).unwrap().remove(0);
+    assert_eq!(view["checks"][0]["check"], "failed");
+    let done = rotate_cmd::finish(&w.a, &id, Some("Gate")).unwrap();
+    assert_eq!(done["status"]["status"], "succeeded");
+    assert_eq!(done["can_revoke"], false);
+    assert_eq!(w.revoked(), ["Edge", "Late", "Gate"]);
+    let e = rotate_cmd::finish(&w.a, &id, None).unwrap_err();
+    assert!(e.message.contains("not waiting"), "{}", e.message);
+    assert!(rotate_cmd::finish(&w.a, "nope", None).is_err());
+    assert!(rotate_cmd::review(&w.a, Some("nope")).is_err());
+
+    // A PostgreSQL run needs the admin password, so the app sends its owner to a terminal; a run
+    // whose entry is gone can be shown but never passes its checks.
+    let conn = w.a.conn().unwrap();
+    let mut pg = w.run_of("Gate");
+    pg.id = "pg-run".into();
+    pg.entry = "Nobody".into();
+    pg.issuer = "postgres".into();
+    pg.revoked = false;
+    pg.status = Status::RevocationPending("waiting".into());
+    use vault_core::rotation::RunStore;
+    rotation::SqlStore { conn: &conn }.save(&pg).unwrap();
+    let e = rotate_cmd::finish(&w.a, "pg-run", None).unwrap_err();
+    assert!(e.message.contains("in a terminal"), "{}", e.message);
+    let view = rotate_cmd::review(&w.a, Some("pg-run")).unwrap().remove(0);
+    assert_eq!(view["can_revoke"], false);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

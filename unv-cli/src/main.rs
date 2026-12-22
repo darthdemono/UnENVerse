@@ -994,7 +994,7 @@ struct RotateTarget {
     /// The entry holding the credential.
     entry: String,
     /// The issuer.
-    #[arg(long, default_value = "cloudflare", value_parser = ["cloudflare", "postgres"])]
+    #[arg(long, default_value = "cloudflare", value_parser = ["cloudflare", "postgres", "oauth"])]
     issuer: String,
     /// The entry field that holds the credential.
     #[arg(long, default_value = "api_key")]
@@ -1028,7 +1028,11 @@ struct RotateTarget {
     pg_psql: Option<String>,
 }
 
-fn rotate_opts<'a>(t: &'a RotateTarget, resume: Option<&'a str>) -> unv_app::rotate_cmd::Opts<'a> {
+fn rotate_opts<'a>(
+    t: &'a RotateTarget,
+    resume: Option<&'a str>,
+    override_checks: Option<&'a str>,
+) -> unv_app::rotate_cmd::Opts<'a> {
     unv_app::rotate_cmd::Opts {
         entry: &t.entry,
         issuer: &t.issuer,
@@ -1038,6 +1042,7 @@ fn rotate_opts<'a>(t: &'a RotateTarget, resume: Option<&'a str>) -> unv_app::rot
         allow_roll: t.allow_roll,
         revoke_now: t.revoke_now,
         resume,
+        override_checks,
         pg: unv_app::rotate_cmd::PgOpts {
             host: t.pg_host.as_deref(),
             port: t.pg_port.as_deref(),
@@ -1060,6 +1065,9 @@ enum RotateCmd {
         /// Resume an interrupted run by id.
         #[arg(long)]
         resume: Option<String>,
+        /// With --resume: revoke although not every consumer passed. Type the entry's name. No undo.
+        #[arg(long, value_name = "ENTRY", requires = "resume")]
+        override_checks: Option<String>,
     },
     /// List rotation runs, or show one.
     Status {
@@ -4244,10 +4252,15 @@ fn dispatch(cli: &Cli, a: &Access) -> CliResult {
         Commands::Rotate { cmd } => {
             let opts = rotate_opts;
             match cmd {
-                RotateCmd::Plan(t) => unv_app::rotate_cmd::plan(a, &opts(t, None)),
-                RotateCmd::Run { target, resume } => {
-                    unv_app::rotate_cmd::run(a, &opts(target, resume.as_deref()))
-                }
+                RotateCmd::Plan(t) => unv_app::rotate_cmd::plan(a, &opts(t, None, None)),
+                RotateCmd::Run {
+                    target,
+                    resume,
+                    override_checks,
+                } => unv_app::rotate_cmd::run(
+                    a,
+                    &opts(target, resume.as_deref(), override_checks.as_deref()),
+                ),
                 RotateCmd::Status { run } => unv_app::rotate_cmd::status(a, run.as_deref()),
             }
         }

@@ -4,6 +4,8 @@
 //! vault entry. The engine owns the safety rules; this module only supplies the entry store and
 //! the connector.
 //!
+//! `--issuer oauth` is the refresh grant of an `oauth_client` entry (`issuer_oauth`).
+//!
 //! An entry is rotated in place: its secret field takes the new value as the next generation (the
 //! old value stays in the entry's version history) and `rotation.token_id` follows the credential.
 //! The old credential is left valid (`revocation_pending`) unless `--revoke-now` is given. With
@@ -14,14 +16,16 @@ use crate::access::{default_db_path, Access};
 use crate::data;
 use crate::error::{CliError, CliResult};
 use crate::issuer_cloudflare::Cloudflare;
+use crate::issuer_oauth::{OAuth, OAuthEntry};
 use crate::issuer_postgres::Postgres;
 use crate::out;
 use crate::rotate_consumers::NodeConsumers;
 use serde_json::{json, Value};
 use vault_core::rotation::{
-    self, Class, Credential, Engine, EntryStore, IssuerConnector, Policy, RevokeRule, RollbackRule,
-    Run, RunStore, SqlStore, Status, Step,
+    self, Class, Consumers, Credential, Engine, EntryStore, IssuerConnector, Outcome, Policy,
+    RevokeRule, RollbackRule, Run, RunStore, SqlStore, Status, Step,
 };
+use vault_core::type_emit::var;
 
 pub const CLOUDFLARE_BASE: &str = "https://api.cloudflare.com/client/v4";
 
@@ -34,6 +38,8 @@ pub struct Opts<'a> {
     pub allow_roll: bool,
     pub revoke_now: bool,
     pub resume: Option<&'a str>,
+    /// The entry's name, typed to revoke a pending run although not every consumer passed.
+    pub override_checks: Option<&'a str>,
     pub pg: PgOpts<'a>,
 }
 
@@ -167,7 +173,7 @@ pub fn connector(o: &Opts<'_>, manager: Credential) -> CliResult<Box<dyn IssuerC
 fn class_of(o: &Opts<'_>) -> Class {
     if o.issuer == "postgres" {
         Class::SetValueClientGenerated
-    } else if o.allow_roll {
+    } else if o.allow_roll || o.issuer == "oauth" {
         Class::RollProviderGenerated
     } else {
         Class::CreateOverlapping
@@ -197,6 +203,7 @@ fn describe(run: &Run) -> Value {
         "step": run.step,
         "status": run.status,
         "generation": run.generation,
+        "issuer": run.issuer,
         "credential_name": run.name,
         "consumers": run.consumers,
         "revoked": run.revoked,
@@ -206,7 +213,12 @@ fn describe(run: &Run) -> Value {
 pub fn plan(access: &Access, o: &Opts<'_>) -> CliResult {
     let vault = access.load_vault()?;
     let idx = data::find_entry_index(&vault, o.entry)?;
-    let id = token_id(&vault, idx, o)?;
+    let oauth = o.issuer == "oauth";
+    let id = if oauth {
+        var(&data::entries(&vault)[idx], "client_id").to_string()
+    } else {
+        token_id(&vault, idx, o)?
+    };
     let class = class_of(o);
     let provider = data::provider_of(&data::entries(&vault)[idx]).to_string();
     let mut steps = vec![
@@ -227,6 +239,12 @@ pub fn plan(access: &Access, o: &Opts<'_>) -> CliResult {
     if class == Class::RollProviderGenerated {
         steps[0] = "roll the credential in place (the old value stops working at once; not retried if the answer is lost)";
     }
+    if oauth {
+        steps[0] = "send the refresh token to the entry's token_url (needs --allow-roll; not retried if the answer is lost)";
+        steps[1] = "check the answer holds a new access token";
+        steps[4] =
+            "nothing to revoke: the issuer replaces the refresh token itself, if it rotates them";
+    }
     out::ok(
         "rotate.plan",
         json!({ "entry": provider, "issuer": o.issuer, "token_id": id, "class": class, "steps": steps }),
@@ -240,7 +258,49 @@ pub fn plan(access: &Access, o: &Opts<'_>) -> CliResult {
     Ok(())
 }
 
-pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
+/// Keeps a value that exists nowhere else when the vault cannot take it (locked by another
+/// writer, a full disk): it goes to an owner-only file and the error says where.
+struct Recovering<'a> {
+    inner: SqlStore<'a>,
+    entry: String,
+    /// False for a client-generated value: it is stored before the issuer hears of it, so a failed
+    /// write loses nothing.
+    only_copy: bool,
+}
+
+impl RunStore for Recovering<'_> {
+    fn save(&mut self, run: &Run) -> Result<(), String> {
+        self.inner.save(run)
+    }
+
+    fn put_pending(&mut self, run_id: &str, value: &str) -> Result<(), String> {
+        self.inner.put_pending(run_id, value).map_err(|e| {
+            if !self.only_copy {
+                return e;
+            }
+            match crate::oauth_cmd::save_recovery(&self.entry, value) {
+                Ok(p) => format!(
+                    "the vault could not store the new credential ({e}); it is in {} (0600). Put it in the entry, then delete the file",
+                    p.display()
+                ),
+                Err(_) => format!(
+                    "the new credential could not be stored or written to a recovery file ({e}); issue another at the provider"
+                ),
+            }
+        })
+    }
+
+    fn pending(&self, run_id: &str) -> Option<String> {
+        self.inner.pending(run_id)
+    }
+
+    fn clear_pending(&mut self, run_id: &str) -> Result<(), String> {
+        self.inner.clear_pending(run_id)
+    }
+}
+
+/// Runs or resumes a rotation and returns the run as it was left.
+pub fn execute(access: &Access, o: &Opts<'_>) -> Result<Run, CliError> {
     let conn = access.conn()?;
     rotation::init_schema(&conn).map_err(CliError::from)?;
     vault_core::identity::require_active(&conn, "rotate credentials")
@@ -248,6 +308,7 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
     let vault = access.load_vault()?;
     let idx = data::find_entry_index(&vault, o.entry)?;
     let entry = &data::entries(&vault)[idx];
+    let oauth = o.issuer == "oauth";
     // A resumed run already knows which credential it is replacing; a new one asks the entry or
     // the caller.
     let resumed = match o.resume {
@@ -258,27 +319,60 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
         ),
         None => None,
     };
+    let provider = data::provider_of(entry).to_string();
     // Asked before anything else about the entry, so a missing id is the first thing reported.
     let new_old_id = match resumed {
         Some(_) => String::new(),
+        None if oauth => var(entry, "client_id").to_string(),
         None => token_id(&vault, idx, o)?,
     };
-    let provider = data::provider_of(entry).to_string();
-    let value = entry
-        .get(o.field)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    // What the consumers of an OAuth client hold is its access token.
+    let field = if oauth && o.field == "api_key" {
+        "access_token"
+    } else {
+        o.field
+    };
+    let value = if oauth {
+        if data::secret_type_of(entry) != "oauth_client" {
+            return Err(CliError::invalid(format!(
+                "'{provider}' is not an oauth_client entry"
+            )));
+        }
+        var(entry, "refresh_token").to_string()
+    } else {
+        entry
+            .get(o.field)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
     if value.is_empty() {
         return Err(CliError::invalid(format!(
             "'{provider}' has no value in {}",
-            o.field
+            if oauth { "refresh_token" } else { o.field }
         )));
+    }
+    if let Some(typed) = o.override_checks {
+        let pending = resumed
+            .as_ref()
+            .filter(|r| matches!(r.status, Status::RevocationPending(_)) && !r.revoked)
+            .ok_or_else(|| {
+                CliError::invalid(
+                    "Only a run that is waiting to revoke can skip the checks: pass --resume",
+                )
+            })?;
+        if pending.entry != typed {
+            return Err(CliError::invalid(
+                "Revoking without the checks needs the entry's name, typed exactly",
+            ));
+        }
     }
     let generation = entry["version_history"]
         .as_array()
         .map_or(1, |h| h.len() as u64 + 2);
-    let revoke = if o.revoke_now {
+    let revoke = if o.override_checks.is_some() {
+        RevokeRule::Override
+    } else if o.revoke_now || oauth {
         RevokeRule::AfterAllChecked
     } else {
         RevokeRule::Never
@@ -296,11 +390,18 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
                 class_of(o),
                 Policy {
                     revoke,
-                    rollback: RollbackRule::RestoreOnFailure,
+                    // A replaced refresh token cannot be put back.
+                    rollback: if oauth {
+                        RollbackRule::Stop
+                    } else {
+                        RollbackRule::RestoreOnFailure
+                    },
                 },
                 &new_old_id,
             );
-            run.field = o.field.to_string();
+            run.field = field.to_string();
+            run.issuer = o.issuer.to_string();
+            run.base_url = o.base_url.map(String::from);
             run
         }
     };
@@ -310,15 +411,26 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
             run.id, run.status
         )));
     }
-    if !run.field.is_empty() && run.field != o.field {
+    if !run.field.is_empty() && run.field != field {
         return Err(CliError::invalid(format!(
             "Run {} rotates the field {}: pass --field {}",
             run.id, run.field, run.field
         )));
     }
+    // A resume with another --issuer would ask the wrong service to revoke the credential.
+    if !run.issuer.is_empty() && run.issuer != o.issuer {
+        return Err(CliError::invalid(format!(
+            "Run {} was started with another issuer: pass --issuer {}",
+            run.id, run.issuer
+        )));
+    }
     // Once a run has stored its new value, the entry holds that credential and not the old one.
     let id = if run.step > Step::Committing {
-        let held = entry["rotation"]["token_id"].as_str();
+        let held = if oauth {
+            Some(var(entry, "client_id"))
+        } else {
+            entry["rotation"]["token_id"].as_str()
+        };
         if provider != run.entry || held != run.new_id.as_deref() {
             return Err(CliError::conflict(format!(
                 "'{provider}' no longer holds the credential run {} created; revoke the old one at the issuer",
@@ -329,12 +441,22 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
     } else {
         run.old_id.clone()
     };
-    let manager = Credential {
-        id: id.clone(),
-        value,
+    let mut issuer: Box<dyn IssuerConnector> = if oauth {
+        if !o.allow_roll {
+            return Err(CliError::invalid(
+                "A refresh can stop the old refresh token working at once: pass --allow-roll",
+            ));
+        }
+        Box::new(OAuth::new(entry).map_err(CliError::invalid)?)
+    } else {
+        connector(
+            o,
+            Credential {
+                id: id.clone(),
+                value,
+            },
+        )?
     };
-    let mut issuer = connector(o, manager)?;
-    // A resume with another --issuer would ask the wrong service to revoke the credential.
     if run.step != Step::Planned && !issuer.capabilities().contains(&run.class) {
         return Err(CliError::invalid(format!(
             "Run {} was started with another issuer or without --allow-roll: pass the same options",
@@ -345,11 +467,22 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
     let mut consumers = NodeConsumers::new(
         &conn,
         entry_id,
-        o.field,
+        field,
         default_db_path().with_file_name("nodes.json"),
     );
-    let mut store_entry = VaultEntry::new(access, o.entry, o.field, &id);
-    let mut store = SqlStore { conn: &conn };
+    let mut store_entry: Box<dyn EntryStore + '_> = if oauth {
+        Box::new(OAuthEntry {
+            access,
+            query: o.entry.to_string(),
+        })
+    } else {
+        Box::new(VaultEntry::new(access, o.entry, o.field, &id))
+    };
+    let mut store = Recovering {
+        inner: SqlStore { conn: &conn },
+        entry: provider.clone(),
+        only_copy: run.class != Class::SetValueClientGenerated,
+    };
     let gen = || {
         use base64::Engine as _;
         let bytes: [u8; 32] = rand::random();
@@ -358,13 +491,18 @@ pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
     Engine {
         issuer: issuer.as_mut(),
         consumers: &mut consumers,
-        entry: &mut store_entry,
+        entry: store_entry.as_mut(),
         store: &mut store,
         generate: &gen,
     }
     .run(&mut run)
     .map_err(CliError::from)?;
     let _ = store.save(&run);
+    Ok(run)
+}
+
+pub fn run(access: &Access, o: &Opts<'_>) -> CliResult {
+    let run = execute(access, o)?;
     let summary = describe(&run);
     out::ok("rotate.run", summary, || {
         println!("Run {}: {:?}", run.id, run.status);
@@ -391,6 +529,9 @@ fn resume_hint(o: &Opts<'_>, run: &str) -> String {
     if o.issuer != "cloudflare" {
         extra = format!(" --issuer {} (and the same --pg- options)", o.issuer);
     }
+    if o.allow_roll {
+        extra = format!(" --allow-roll{extra}");
+    }
     if o.field != "api_key" {
         extra = format!(" --field {}{extra}", o.field);
     }
@@ -400,27 +541,134 @@ fn resume_hint(o: &Opts<'_>, run: &str) -> String {
     )
 }
 
-pub fn status(access: &Access, run: Option<&str>) -> CliResult {
+/// One run as the review screen and `rotate status` show it. For a run waiting to revoke, the
+/// checks are what the node hosts report now, not what they said when the run stopped.
+fn review_run(conn: &vault_core::SqlConnection, vault: &Value, run: &Run) -> Value {
+    let mut out = describe(run);
+    let pending = matches!(run.status, Status::RevocationPending(_)) && !run.revoked;
+    let mut checks = Vec::new();
+    let mut passed = false;
+    let id = data::find_entry_index(vault, &run.entry)
+        .ok()
+        .map(|idx| data::entries(vault)[idx]["id"].clone());
+    if let Some(id) = id {
+        let entry_id = id.as_str().unwrap_or("");
+        let field = if run.field.is_empty() {
+            "api_key"
+        } else {
+            &run.field
+        };
+        let rows = vault_core::lifecycle::deployment_state(conn, entry_id).unwrap_or_default();
+        let mut consumers = NodeConsumers::new(
+            conn,
+            entry_id,
+            field,
+            default_db_path().with_file_name("nodes.json"),
+        );
+        passed = true;
+        for target in consumers.required() {
+            let check = match consumers.check(&target) {
+                Outcome::Ok => "checked",
+                Outcome::Offline => "waiting",
+                Outcome::Failed(_) => "failed",
+            };
+            passed &= check == "checked";
+            let generation = rows
+                .iter()
+                .find(|r| r["field"] == field && r["target_id"] == target.as_str())
+                .map(|r| r["generation"].clone());
+            checks.push(json!({ "target": target, "generation": generation, "check": check }));
+        }
+    }
+    out["pending"] = json!(pending);
+    out["checks"] = json!(checks);
+    out["can_revoke"] = json!(pending && passed);
+    out
+}
+
+/// The review screen's revoke: finishes a run that is waiting, with the issuer it was started
+/// with. The new credential in the entry is what talks to the issuer. PostgreSQL needs the admin
+/// password, which only a terminal has, so it is finished there.
+pub fn finish(access: &Access, id: &str, override_checks: Option<&str>) -> Result<Value, CliError> {
     let conn = access.conn()?;
     rotation::init_schema(&conn).map_err(CliError::from)?;
+    let run = rotation::load_run(&conn, id)
+        .map_err(CliError::from)?
+        .ok_or_else(|| CliError::not_found(format!("No rotation run {id}")))?;
+    if !matches!(run.status, Status::RevocationPending(_)) || run.revoked {
+        return Err(CliError::conflict(format!(
+            "Run {id} is not waiting to revoke anything"
+        )));
+    }
+    // Runs saved before the issuer was recorded: only postgres chooses its own values.
+    let issuer = match (run.issuer.as_str(), run.class) {
+        ("postgres", _) | ("", Class::SetValueClientGenerated) => {
+            return Err(CliError::invalid(format!(
+                "A PostgreSQL run is finished in a terminal: unv rotate run '{}' --issuer postgres --resume {id} --revoke-now",
+                run.entry
+            )))
+        }
+        ("", _) => "cloudflare",
+        (name, _) => name,
+    };
+    let done = execute(
+        access,
+        &Opts {
+            entry: &run.entry,
+            issuer,
+            field: if run.field.is_empty() {
+                "api_key"
+            } else {
+                &run.field
+            },
+            token_id: None,
+            base_url: run.base_url.as_deref(),
+            allow_roll: run.class == Class::RollProviderGenerated,
+            revoke_now: true,
+            resume: Some(id),
+            override_checks,
+            pg: PgOpts::default(),
+        },
+    )?;
+    Ok(review_run(&conn, &access.load_vault()?, &done))
+}
+
+/// Every run, or the one asked for, with its consumers' current checks.
+pub fn review(access: &Access, run: Option<&str>) -> Result<Vec<Value>, CliError> {
+    let conn = access.conn()?;
+    rotation::init_schema(&conn).map_err(CliError::from)?;
+    vault_core::lifecycle::init_schema(&conn).map_err(CliError::from)?;
     let runs = match run {
         Some(id) => vec![rotation::load_run(&conn, id)
             .map_err(CliError::from)?
             .ok_or_else(|| CliError::not_found(format!("No rotation run {id}")))?],
         None => rotation::list_runs(&conn).map_err(CliError::from)?,
     };
-    out::ok(
-        "rotate.status",
-        json!({ "runs": runs.iter().map(describe).collect::<Vec<_>>() }),
-        || {
-            if runs.is_empty() {
-                println!("No rotation runs.");
+    let vault = access.load_vault_or_empty()?;
+    Ok(runs.iter().map(|r| review_run(&conn, &vault, r)).collect())
+}
+
+pub fn status(access: &Access, run: Option<&str>) -> CliResult {
+    let runs = review(access, run)?;
+    out::ok("rotate.status", json!({ "runs": runs }), || {
+        if runs.is_empty() {
+            println!("No rotation runs.");
+        }
+        for r in &runs {
+            let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+            println!(
+                "{}  {}  {}  {}  {}",
+                text(&r["run"]),
+                text(&r["entry"]),
+                text(&r["step"]),
+                text(&r["status"]["status"]),
+                text(&r["status"]["detail"])
+            );
+            for c in r["checks"].as_array().into_iter().flatten() {
+                println!("  {}: {}", text(&c["target"]), text(&c["check"]));
             }
-            for r in &runs {
-                println!("{}  {}  {:?}  {:?}", r.id, r.entry, r.step, r.status);
-            }
-        },
-    );
+        }
+    });
     Ok(())
 }
 
@@ -439,6 +687,7 @@ mod tests {
             allow_roll: false,
             revoke_now: false,
             resume: None,
+            override_checks: None,
             pg: PgOpts::default(),
         };
         let hint = resume_hint(&o, "ab12");
