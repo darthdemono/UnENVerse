@@ -8,6 +8,10 @@ A vault has one live instance. Two computers that both believe they are the vaul
 - **A copy for safety**: use `unv recover package` and keep the package somewhere safe. Do not copy `vault.db` by hand or put it in a synced folder.
 - **Moving to a new computer**: restore the recovery package there (`unv recover restore`), check it (`unv recover verify`), retire the old computer, then run `unv vault activate` on the new one.
 
+## Restoring an older package
+
+If the computer you restore on still has a vault, `unv recover restore` reads it first and lists the secrets changed since the package was made, by entry and field, never by value. The restored copy holds the old values, so it asks before writing anything; a script passes `--yes`. The list appears in `--json` output as `changed_since`. If that vault cannot be opened (a forgotten password, a damaged file), the restore goes ahead and says the changes were not checked. Give its password with `--password-file` or the prompt: it can differ from the one inside an older package.
+
 ## Instances
 
 `unv vault status` shows the vault id (for life), the instance id (new for every restore), the epoch (only grows) and the role.
