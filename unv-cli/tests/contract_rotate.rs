@@ -255,7 +255,7 @@ fn a_refused_creation_ends_the_run_as_failed_and_it_cannot_be_resumed() {
     assert_eq!(one.json()["data"]["runs"][0]["run"], id.as_str());
     let text = v.run_text(&["rotate", "status"]);
     assert!(
-        text.stdout.contains(&id) && text.stdout.contains("Failed"),
+        text.stdout.contains(&id) && text.stdout.contains("failed") && text.stdout.contains("403"),
         "{}",
         text.stdout
     );

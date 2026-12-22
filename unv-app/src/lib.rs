@@ -49,6 +49,7 @@ pub mod hub;
 pub mod hub_owner;
 pub mod import_vaults;
 pub mod issuer_cloudflare;
+pub mod issuer_oauth;
 pub mod issuer_postgres;
 pub mod leak_scan;
 pub mod matlog;

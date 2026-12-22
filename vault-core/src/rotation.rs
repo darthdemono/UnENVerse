@@ -130,6 +130,9 @@ pub enum RevokeRule {
     AfterAllChecked,
     /// Never revoke automatically; leave it for a person.
     Never,
+    /// A person typed the confirmation to revoke without the checks. Only ever set by
+    /// [`Run::reopen`], on a run that was already waiting; no policy starts with it.
+    Override,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +206,16 @@ pub struct Run {
     /// saved before it was recorded.
     #[serde(default)]
     pub field: String,
+    /// The issuer connector's name, so another screen knows which one finishes this run.
+    #[serde(default)]
+    pub issuer: String,
+    /// The issuer API address the run was started against, when it was not the default.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// A create or roll was sent and no answer has been recorded yet. A run resumed in this state
+    /// asks what happened before it calls the issuer again (rule 3).
+    #[serde(default)]
+    pub in_flight: bool,
     pub new_id: Option<String>,
     /// Per consumer: `deployed`, `checked`, `offline`, `failed:<reason>`.
     pub consumers: BTreeMap<String, String>,
@@ -244,6 +257,9 @@ impl Run {
             name: run_name(entry, generation, id),
             old_id: old_id.into(),
             field: String::new(),
+            issuer: String::new(),
+            base_url: None,
+            in_flight: false,
             new_id: None,
             consumers: BTreeMap::new(),
             revoked: false,
@@ -263,7 +279,12 @@ impl Run {
             return false;
         }
         self.status = Status::Running;
-        self.step = Step::Deploying;
+        // An override asks the consumers nothing more: a failed one must not stop it.
+        self.step = if revoke == RevokeRule::Override {
+            Step::Revoking
+        } else {
+            Step::Deploying
+        };
         for state in self.consumers.values_mut() {
             // A host checked by an earlier run may have moved since: ask every one again.
             *state = "pending".into();
@@ -389,6 +410,31 @@ impl Engine<'_> {
     }
 
     fn issue(&mut self, run: &mut Run) -> Result<(), String> {
+        // Choosing a value is idempotent; asking the issuer to make one is not.
+        if run.class != Class::SetValueClientGenerated {
+            if run.in_flight {
+                // The process stopped (a crash, a locked vault) between the call and its record.
+                let why = match run.class {
+                    Class::RollProviderGenerated => Some(
+                        "a roll was sent and its answer was never stored; the old value may no longer work. Issue a new credential at the provider".to_string(),
+                    ),
+                    _ => match self.issuer.reconcile(&StepKind::Create, &run.name) {
+                        Ok(Reconcile::NotDone) => None,
+                        Ok(Reconcile::Done) => Some(format!(
+                            "the issuer holds a credential named {} whose value was never stored; delete it there and run again",
+                            run.name
+                        )),
+                        _ => Some("uncertain create: the run stopped before the answer was stored".into()),
+                    },
+                };
+                if let Some(why) = why {
+                    stop(run, Status::NeedsAttention(why));
+                    return Ok(());
+                }
+            }
+            run.in_flight = true;
+            self.persist(run)?; // nothing is sent unless this is on record
+        }
         match run.class {
             Class::CreateOverlapping => match self.issuer.create(&run.name) {
                 Ok(c) => {
@@ -615,7 +661,7 @@ impl Engine<'_> {
             run.step = Step::Finished;
             return;
         }
-        if !all_checked {
+        if !all_checked && run.policy.revoke != RevokeRule::Override {
             let why = if offline.is_empty() {
                 "not every consumer passed its check".to_string()
             } else {
@@ -1906,6 +1952,79 @@ mod tests {
                 "{n}: revoked exactly once"
             );
         }
+    }
+
+    /// A run stopped between sending a create or a roll and storing the answer (a crash, a locked
+    /// vault) used to send it again on resume: a second token, or a reused refresh token.
+    #[test]
+    fn a_run_stopped_with_a_create_or_roll_unanswered_never_sends_it_again() {
+        for (class, held, unknown, expect) in [
+            (Class::RollProviderGenerated, false, false, "roll was sent"),
+            (Class::CreateOverlapping, true, false, "delete it there"),
+            (Class::CreateOverlapping, false, true, "uncertain create"),
+        ] {
+            let world = RefCell::new(World::default());
+            let mut issuer = FakeIssuer::new(&world, class);
+            issuer.reconcile_unknown = unknown;
+            let mut run = at(Step::Issuing, class);
+            run.in_flight = true;
+            if held {
+                world
+                    .borrow_mut()
+                    .issuer
+                    .insert(run.name.clone(), "lost".into());
+            }
+            let mut cons = FakeConsumers::new(&[]);
+            let mut entry = FakeEntry::new();
+            let mut store = MemStore::default();
+            let gen = || String::new();
+            Engine {
+                issuer: &mut issuer,
+                consumers: &mut cons,
+                entry: &mut entry,
+                store: &mut store,
+                generate: &gen,
+            }
+            .run(&mut run)
+            .unwrap();
+            assert!(
+                matches!(&run.status, Status::NeedsAttention(m) if m.contains(expect)),
+                "{:?}",
+                run.status
+            );
+            let calls = world.borrow().calls.clone();
+            assert!(
+                !calls.iter().any(|c| c == "create" || c == "roll"),
+                "{calls:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_override_revokes_a_pending_run_without_asking_the_consumers_again() {
+        let world = RefCell::new(World::default());
+        let mut issuer = FakeIssuer::new(&world, Class::CreateOverlapping);
+        let mut run = at(Step::Finished, Class::CreateOverlapping);
+        run.status = Status::RevocationPending("waiting".into());
+        run.consumers.insert("web".into(), "offline".into());
+        assert!(run.reopen(RevokeRule::Override));
+        assert_eq!(run.step, Step::Revoking);
+        let mut cons = FakeConsumers::new(&["web"]);
+        let mut entry = FakeEntry::new();
+        let mut store = MemStore::default();
+        let gen = || String::new();
+        Engine {
+            issuer: &mut issuer,
+            consumers: &mut cons,
+            entry: &mut entry,
+            store: &mut store,
+            generate: &gen,
+        }
+        .run(&mut run)
+        .unwrap();
+        assert_eq!(run.status, Status::Succeeded);
+        assert_eq!(world.borrow().revoke_calls.len(), 1);
+        assert!(cons.deployed.is_empty());
     }
 
     #[test]
