@@ -430,19 +430,21 @@ fn an_archive_round_trips_with_its_password_and_a_wrong_one_restores_nothing() {
 }
 
 #[test]
-fn open_to_lan_needs_a_user_serves_the_vault_and_does_not_outlive_the_lock() {
+fn open_to_lan_creates_no_user_serves_the_vault_and_does_not_outlive_the_lock() {
     let d = unlocked("lan");
-    // Bug it replaces: with no user the share refused to start. It now makes a guest account
-    // and returns its credentials once.
+    // Bug it replaces: sharing made an admin "guest" account. It opens and creates nobody.
     let st = d.ok("lan_start", json!({ "port": 38744, "tls": false }));
-    assert_eq!(st["invite"]["username"], "guest", "{st}");
+    assert_eq!(st["has_user"], false, "{st}");
     d.ok("lan_stop", json!({}));
+    let users = d.ok("list_users", json!({}));
+    assert!(!users.to_string().contains("guest"), "{users}");
     d.ok(
         "create_user",
         json!({ "username": "peer", "password": "peer-password-123456" }),
     );
     let st = d.ok("lan_start", json!({ "port": 38744, "tls": false }));
     assert_eq!(st["running"], true, "{st}");
+    assert_eq!(st["has_user"], true, "{st}");
     let port = st["port"].as_u64().unwrap() as u16;
     let answers = (0..40).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(100));

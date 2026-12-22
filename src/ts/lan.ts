@@ -14,8 +14,8 @@ export interface LanStatus {
   fingerprint: string | null;
   peers: number;
   idle_secs: number;
-  /** Present only on the call that created a sign-in account for the share. */
-  invite?: { username: string; password: string } | null;
+  /** From `lan_start`: false when no user can sign in yet. */
+  has_user?: boolean;
 }
 
 const EMPTY: LanStatus = {
@@ -96,16 +96,8 @@ export async function startLan(): Promise<void> {
     startPolling();
     render();
     showToast(`Serving at ${_status.url}`, 'ok', 4000);
-    const invite = _status.invite;
-    if (invite) {
-      // Shown once: the password is not stored anywhere readable. Copy it before closing.
-      _status = { ..._status, invite: null };
-      await clipboardWrite(`${invite.username} / ${invite.password}`);
-      await showConfirm(
-        `Peers sign in with the account created for this share (copied to your clipboard):\n\n` +
-          `User: ${invite.username}\nPassword: ${invite.password}\n\n` +
-          `Change it or add people later in the Users panel.`,
-      );
+    if (_status.has_user === false) {
+      showToast('No one can sign in yet. Add a user in the Users panel.', 'err', 6000);
     }
     // Auto-lock stays suspended for as long as we serve — resetLock reads
     // st.lanServerRunning and stands down.

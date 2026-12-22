@@ -136,14 +136,18 @@ describe('start', () => {
     expect(confirms).toHaveLength(1);
   });
 
-  it('shows the account made for a share that had none, once', async () => {
-    const { lan } = await boot((cmd) =>
-      cmd === 'lan_start' ? status({ invite: { username: 'guest', password: 'pw123' } }) : null,
-    );
+  // Bug it replaces: sharing made an admin account nobody had asked for.
+  it('says when no one can sign in, and only then', async () => {
+    const { lan } = await boot((cmd) => (cmd === 'lan_start' ? status({ has_user: false }) : null));
     await lan.startLan();
-    expect(confirms[0]).toContain('User: guest');
-    expect(confirms[0]).toContain('Password: pw123');
-    expect(lan.lanStatus().invite).toBeNull();
+    expect(toasts.map((t) => t[0])).toContain(
+      'No one can sign in yet. Add a user in the Users panel.',
+    );
+    expect(confirms).toHaveLength(0);
+    toasts.length = 0;
+    const second = await boot((cmd) => (cmd === 'lan_start' ? status({ has_user: true }) : null));
+    await second.lan.startLan();
+    expect(toasts.map((t) => t[0]).join()).not.toContain('No one can sign in');
   });
 
   it('explains a failure to open the share', async () => {

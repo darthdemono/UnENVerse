@@ -2656,15 +2656,8 @@ mod commands {
         pub peers: usize,
         /// Seconds since a peer last made a request; drives the idle shutdown.
         pub idle_secs: u64,
-        /// Set only by the call that created a sign-in account for the share.
-        pub invite: Option<LanInvite>,
-    }
-
-    /// The account made for a share that had none; shown to the owner once.
-    #[derive(serde::Serialize)]
-    pub struct LanInvite {
-        pub username: String,
-        pub password: String,
+        /// False when no user besides the owner has a password, so no peer can sign in yet.
+        pub has_user: bool,
     }
 
     /// Serve this vault to the local network.
@@ -2698,11 +2691,11 @@ mod commands {
         let salt = salt_path(&app)?;
         let conn = vault_core::open_db(&db, &key)?;
 
-        // Peers can only authenticate as users, never with the master password. With no
-        // user yet, make one and hand its credentials back once: the owner should not have
-        // to leave the share button, find the Users panel and invent an account first.
-        let invite = vault_core::ensure_peer_account(&conn)?
-            .map(|(username, password)| LanInvite { username, password });
+        // Peers can only authenticate as users, never with the master password. Sharing does not
+        // create one: who may sign in is the owner's choice, made in the Users panel.
+        let has_user = vault_core::list_users(&conn)?
+            .iter()
+            .any(|u| u.has_password && !u.is_owner);
         let owner_id = vault_core::ensure_owner_user(&conn)?;
         drop(conn);
 
@@ -2762,7 +2755,7 @@ mod commands {
             fingerprint: fingerprint.clone(),
             peers: 0,
             idle_secs: 0,
-            invite,
+            has_user,
         };
 
         *lan.0.lock().map_err(|_| "State lock poisoned")? = Some(LanServer {
@@ -2801,7 +2794,7 @@ mod commands {
                 fingerprint: s.fingerprint.clone(),
                 peers: s.state.peer_count(),
                 idle_secs: s.state.idle_secs(),
-                invite: None,
+                has_user: true,
             },
         })
     }
