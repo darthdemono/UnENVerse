@@ -1,5 +1,6 @@
 {
   "identifier": "io.unenverse.uitest",
+  "build": { "beforeDevCommand": "npm run build:frontend" },
   "app": {
     "withGlobalTauri": true,
     "security": {
