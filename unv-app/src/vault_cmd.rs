@@ -8,6 +8,8 @@ use crate::error::{CliError, CliResult};
 use crate::fmt;
 use crate::out;
 use serde_json::json;
+use std::io::IsTerminal;
+use std::path::Path;
 use vault_core::identity::{self, Role};
 
 fn conn(access: &Access) -> CliResult<vault_core::SqlConnection> {
@@ -80,6 +82,77 @@ pub fn activate_with(access: &Access, ask: &mut dyn FnMut(&str) -> CliResult<boo
     Ok(())
 }
 
+/// The first twenty changes by name, so a long list does not bury the question.
+fn named(changed: &[(String, String, String)]) -> String {
+    let mut names: Vec<String> = changed
+        .iter()
+        .take(20)
+        .map(|(name, field, at)| format!("{name} {field} ({at})"))
+        .collect();
+    if changed.len() > names.len() {
+        names.push(format!("and {} more", changed.len() - names.len()));
+    }
+    names.join(", ")
+}
+
+/// Before restoring `package`: what the local vault changed since it was made, and a question if
+/// anything did, because the restored copy still holds the old values. A vault that is missing or
+/// cannot be opened never blocks a restore (that is what recovery is for); it is said on stderr.
+pub fn confirm_older_restore(
+    package: &Path,
+    password: Option<&str>,
+    yes: bool,
+) -> CliResult<Vec<serde_json::Value>> {
+    let db = crate::access::default_db_path();
+    let salt = crate::access::default_salt_path();
+    if !db.exists() || !salt.exists() {
+        return Ok(Vec::new());
+    }
+    let since = vault_core::recovery::inspect_package(package)?.created_at;
+    let password = match password {
+        Some(p) => p.to_string(),
+        // Never wait for a password nobody is there to type.
+        None if std::io::stdin().is_terminal() => {
+            eprintln!("The current vault is read to list what changed since this package.");
+            crate::access::get_password(None)
+        }
+        None => String::new(),
+    };
+    let document = std::fs::read(&salt)
+        .map_err(|e| e.to_string())
+        .and_then(|salt| vault_core::derive_key(&password, &salt))
+        .and_then(|key| vault_core::open_db(&db, &key))
+        .and_then(|conn| vault_core::load_vault(&conn));
+    let document = match document {
+        Ok(document) => document.unwrap_or_default(),
+        Err(e) => {
+            eprintln!("warning: changes made since this package were not checked: {e}");
+            return Ok(Vec::new());
+        }
+    };
+    let changed = vault_core::recovery::changed_since(&document, &since);
+    if changed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let question = format!(
+        "The current vault changed {} secret value(s) since this package was made at {since}: {}. The restored copy holds the old values. Restore it anyway?",
+        changed.len(),
+        named(&changed)
+    );
+    // Without a terminal `confirm` refuses by itself; this is a person typing "no", which no test
+    // can do.
+    if !fmt::confirm(&question, yes)? {
+        return Err(CliError::new(
+            crate::error::Code::NeedsConfirmation,
+            "Restore cancelled",
+        ));
+    }
+    Ok(changed
+        .into_iter()
+        .map(|(name, field, at)| json!({ "entry": name, "field": field, "changed_at": at }))
+        .collect())
+}
+
 /// `unv vault rekey`: change the master password of the local vault. The current password comes
 /// from the global `--password` or a prompt; the new one from `UNV_NEW_PASSWORD` or a prompt
 /// typed twice (never a flag, which `ps` would show).
@@ -150,6 +223,20 @@ pub fn rekey_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_of_changes_names_twenty_and_counts_the_rest() {
+        let changed: Vec<_> = (0..23)
+            .map(|i| (format!("e{i}"), "api_key".into(), "t".into()))
+            .collect();
+        let text = named(&changed);
+        assert!(text.starts_with("e0 api_key (t), "), "{text}");
+        assert!(
+            text.ends_with("and 3 more") && !text.contains("e20 "),
+            "{text}"
+        );
+        assert_eq!(named(&changed[..1]), "e0 api_key (t)");
+    }
 
     #[test]
     fn a_remote_vault_has_no_local_identity_to_show_or_change() {

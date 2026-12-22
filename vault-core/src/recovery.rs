@@ -180,6 +180,33 @@ pub fn drill_identity(conn: &Connection) -> Result<Option<String>, String> {
     .map_err(|e| e.to_string())
 }
 
+/// Every secret value `document` replaced at or after `since` (a package's `created_at`), as
+/// `(entry name, field, when)` with the newest change per field. Read from `version_history`, so
+/// a rotation, an edit and an import all count; a restore of that package brings the old value back.
+pub fn changed_since(document: &serde_json::Value, since: &str) -> Vec<(String, String, String)> {
+    let mut out = BTreeMap::new();
+    for entry in document["api_keys"].as_array().into_iter().flatten() {
+        let name = entry["provider"].as_str().unwrap_or_default();
+        for record in entry["version_history"].as_array().into_iter().flatten() {
+            // Both sides are `iso_now` text, so text order is time order. The same second counts:
+            // one extra question is cheaper than one silent rollback.
+            let Some(at) = record["saved_at"].as_str().filter(|at| *at >= since) else {
+                continue;
+            };
+            let field = record["field"].as_str().unwrap_or("api_key");
+            let newest = out
+                .entry((name.to_string(), field.to_string()))
+                .or_insert_with(|| at.to_string());
+            if at > newest.as_str() {
+                *newest = at.to_string();
+            }
+        }
+    }
+    out.into_iter()
+        .map(|((name, field), at)| (name, field, at))
+        .collect()
+}
+
 /// Writes one package to `output` without buffering the vault or package.
 pub fn write_package<W: Write>(input: PackageInput<'_>, mut output: W) -> Result<Manifest, String> {
     let recipient = recipient(input.conn)?.ok_or_else(|| {
@@ -575,6 +602,33 @@ mod tests {
         let identity_file = dir.join("identity.txt");
         fs::write(&identity_file, identity).unwrap();
         (package, password, identity_file)
+    }
+
+    #[test]
+    fn only_values_replaced_since_the_package_are_listed_newest_first_per_field() {
+        let doc = serde_json::json!({ "api_keys": [
+            { "provider": "A", "version_history": [
+                { "saved_at": "2026-05-03T00:00:00Z" },
+                { "saved_at": "2026-05-04T00:00:00Z" },
+                { "saved_at": "2026-05-02T00:00:00Z" },
+                { "saved_at": "2026-05-01T00:00:00Z", "field": "totp_secret" },
+                { "field": "extra_vars/X" },
+                { "saved_at": "2026-04-30T23:59:59Z", "field": "extra_vars/Y" },
+            ] },
+            { "provider": "B" },
+        ] });
+        assert_eq!(
+            changed_since(&doc, "2026-05-01T00:00:00Z"),
+            [
+                ("A".into(), "api_key".into(), "2026-05-04T00:00:00Z".into()),
+                (
+                    "A".into(),
+                    "totp_secret".into(),
+                    "2026-05-01T00:00:00Z".into()
+                ),
+            ]
+        );
+        assert!(changed_since(&serde_json::json!({}), "").is_empty());
     }
 
     #[test]
