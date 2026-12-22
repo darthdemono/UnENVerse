@@ -42,6 +42,19 @@ describe('allow local scripts settings row', () => {
     expect(box().checked).toBe(false);
   });
 
+  it('names the programs that recently asked, newest first and five at most', async () => {
+    const recent = [1, 2, 3, 4, 5, 6].map((pid) => ({ at: '2026-12-22T10:00:00Z', pid }));
+    recent.push({ at: '2026-12-22T10:00:01Z', pid: null as unknown as number });
+    tauri(async () => ({ enabled: true, recent }));
+    const m = await import('../src/ts/settings-panel');
+    m.openSettings();
+    await new Promise((r) => setTimeout(r, 0));
+    const text = document.getElementById('s-bridge-recent')!.textContent!;
+    expect(text.indexOf('an unknown process')).toBeLessThan(text.indexOf('process 6'));
+    expect(text).toContain('process 3');
+    expect(text).not.toContain('process 2 ');
+  });
+
   it('puts the switch back when the desktop refuses', async () => {
     const invoke = vi.fn(async (cmd: string) => {
       if (cmd === 'bridge_status') return { enabled: false };
