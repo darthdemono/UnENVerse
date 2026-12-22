@@ -3003,15 +3003,26 @@ fn real_main() {
                 package,
                 to,
                 identity,
-            } => vault_core::recovery::restore_package(package, to, identity)
-                .map(|manifest| {
+            } => {
+                access::set_paths(cli.db_path.clone(), cli.salt_path.clone());
+                session::resolve_password(
+                    cli.password.as_deref(),
+                    cli.password_file.as_deref(),
+                    cli.password_command.as_deref(),
+                )
+                .and_then(|password| {
+                    unv_app::vault_cmd::confirm_older_restore(package, password.as_deref(), cli.yes)
+                })
+                .and_then(|changed| {
+                    let manifest = vault_core::recovery::restore_package(package, to, identity)?;
                     out::ok(
                         "recover.restore",
-                        serde_json::json!({ "directory": to, "manifest": manifest }),
+                        serde_json::json!({ "directory": to, "manifest": manifest, "changed_since": changed }),
                         || println!("Restored verified package to {}", to.display()),
                     );
+                    Ok(())
                 })
-                .map_err(CliError::from),
+            }
             RecoverCmd::Verify { directory } => {
                 let password = access::get_password(cli.password.as_deref());
                 vault_core::recovery::verify_restored(directory, &password)

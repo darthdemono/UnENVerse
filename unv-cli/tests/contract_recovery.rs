@@ -179,6 +179,90 @@ fn restore_installs_a_verifiable_vault_the_original_password_opens() {
 }
 
 #[test]
+fn restoring_over_a_newer_vault_lists_what_changed_and_asks_first() {
+    let p = packaged("pkg-older");
+    let new_value = format!("{SECRET}-rotated");
+    p.vault
+        .ok(&["entry", "rotate", "GitHub", "--key", &new_value]);
+    let to = p.vault.path("restored");
+    std::fs::create_dir_all(&to).unwrap();
+    let args = [
+        "recover",
+        "restore",
+        p.package.to_str().unwrap(),
+        "--to",
+        to.to_str().unwrap(),
+        "--identity",
+        p.identity_file.to_str().unwrap(),
+    ];
+
+    let asked = p.vault.run_no_yes(&args);
+    assert_eq!(asked.code, 8, "{}", asked.all());
+    assert!(asked.all().contains("GitHub api_key"), "{}", asked.all());
+    assert!(!asked.all().contains(SECRET), "names only, never a value");
+    assert!(dir_is_empty(&to), "nothing is restored before the answer");
+
+    let agreed = p.vault.run(&args);
+    assert_eq!(agreed.code, 0, "{}", agreed.all());
+    let changed = &agreed.json()["data"]["changed_since"];
+    assert_eq!(changed[0]["entry"], "GitHub", "{changed}");
+    assert_eq!(changed[0]["field"], "api_key", "{changed}");
+}
+
+#[test]
+fn a_vault_that_cannot_be_opened_never_blocks_a_restore() {
+    let p = packaged("pkg-locked");
+    let to = p.vault.path("restored");
+    std::fs::create_dir_all(&to).unwrap();
+    let wrong = format!("{}-wrong", common::PASSWORD);
+    let o = p.vault.run_with(
+        &["--password", &wrong],
+        &[
+            "recover",
+            "restore",
+            p.package.to_str().unwrap(),
+            "--to",
+            to.to_str().unwrap(),
+            "--identity",
+            p.identity_file.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(o.stderr.contains("were not checked"), "{}", o.stderr);
+    assert!(to.join("vault.db").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restore_with_no_password_to_hand_or_no_current_vault_does_not_stop_to_ask() {
+    let p = packaged("pkg-nobody");
+    let run = |db: &str, to: &str| {
+        p.vault.sh(&format!(
+            "unset UNV_PASSWORD; \"$UNV\" --db-path {db} recover restore '{}' --to '{}' --identity '{}'",
+            p.package.display(),
+            p.vault.path(to).display(),
+            p.identity_file.display()
+        ))
+    };
+    let silent = run("\"$VAULT\"", "one");
+    assert_eq!(silent.code, 0, "{}", silent.all());
+    assert!(
+        silent.stderr.contains("were not checked"),
+        "{}",
+        silent.stderr
+    );
+
+    // A new computer: there is nothing to compare with, and nothing to say about it.
+    let fresh = run("\"$VAULT.none\"", "two");
+    assert_eq!(fresh.code, 0, "{}", fresh.all());
+    assert!(
+        !fresh.stderr.contains("were not checked"),
+        "{}",
+        fresh.stderr
+    );
+}
+
+#[test]
 fn a_wrong_identity_restores_nothing() {
     let p = packaged("pkg-wrongid");
     let other = p.vault.ok(&["backup", "recovery-key"]);
