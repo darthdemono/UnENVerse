@@ -5,12 +5,13 @@ The lists below are written from the command definitions by `scripts/formats-sta
 <!-- formats:start -->
 
 - `unv import-vault <source> <file>` reads: `bitwarden`, `onepassword`, `keepass`, `sops`, `pass`, `gopass`, `proton`, `nextcloud`.
-- `unv import-vault pass <folder> --include-history` also reads up to 20 earlier passwords per file from the store's
-  Git history (off by default).
 - `unv import-service <service>` reads: `openbao`, `infisical`, `bws`, `aws-sm`, `aws-ssm`.
-  The AWS two take static keys from `--identity-entry`, then `AWS_ACCESS_KEY_ID`, then the profile named by
-  `AWS_PROFILE` in the shared credentials and config files; SSO, role and `credential_process` profiles are refused.
 
 <!-- formats:end -->
+
+`unv import-vault pass <folder> --include-history` also reads up to 20 earlier passwords per file from the store's Git
+history (off by default). The AWS importers take static keys from `--identity-entry`, then `AWS_ACCESS_KEY_ID`, then the
+profile named by `AWS_PROFILE` in the shared credentials and config files; SSO, role and `credential_process` profiles are
+refused.
 
 How long a vault, backup or package format stays readable is a separate promise: see [Formats we read](format-policy.md).
