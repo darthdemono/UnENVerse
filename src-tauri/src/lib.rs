@@ -707,6 +707,53 @@ mod commands {
         serde_json::to_string_pretty(&b).map_err(|e| e.to_string())
     }
 
+    /// R13: the rotation review screen: every run with what its consumers report now. Names, ids
+    /// and states only; no value is in a run.
+    #[tauri::command]
+    pub fn rotation_review<R: tauri::Runtime>(
+        app: AppHandle<R>,
+        state: State<VaultState>,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let key = *state
+            .0
+            .lock()
+            .map_err(|_| "State lock poisoned")?
+            .as_ref()
+            .ok_or("Vault is locked")?;
+        unv_app::access::set_paths(Some(db_path(&app)?), Some(salt_path(&app)?));
+        unv_app::rotate_cmd::review(&unv_app::access::Access::Local(key), None)
+            .map_err(|e| e.message)
+    }
+
+    /// R13: revoke the old credential of a run that is waiting. With `override_checks` (the entry's
+    /// name, typed by the person) it does not wait for the consumers. It cannot be undone.
+    #[tauri::command]
+    pub async fn rotation_revoke<R: tauri::Runtime>(
+        app: AppHandle<R>,
+        state: State<'_, VaultState>,
+        run: String,
+        override_checks: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        let key = *state
+            .0
+            .lock()
+            .map_err(|_| "State lock poisoned")?
+            .as_ref()
+            .ok_or("Vault is locked")?;
+        unv_app::access::set_paths(Some(db_path(&app)?), Some(salt_path(&app)?));
+        // The issuer call blocks; keep it off the async runtime.
+        tauri::async_runtime::spawn_blocking(move || {
+            unv_app::rotate_cmd::finish(
+                &unv_app::access::Access::Local(key),
+                &run,
+                override_checks.as_deref(),
+            )
+            .map_err(|e| e.message)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     /// R26: what an update check found. No update is `Ok(None)`, never an empty record.
     #[derive(serde::Serialize)]
     pub struct UpdateInfo {
@@ -3118,6 +3165,8 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             commands::vault_identity,
             commands::vault_activate,
             commands::support_bundle,
+            commands::rotation_review,
+            commands::rotation_revoke,
             commands::update_check,
             commands::update_install,
             commands::nodes_local_request,

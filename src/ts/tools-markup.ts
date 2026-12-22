@@ -487,6 +487,7 @@ export const TOOLS_PANES_HTML = String.raw`
             </div>
             <div id="ops-status" class="tool-status" style="font-size:11px;color:var(--text3)" role="status" aria-live="polite"></div>
             <div id="ops-list"></div>
+            <div id="rotation-list"></div>
           </div>
         </div>
 
