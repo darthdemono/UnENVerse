@@ -106,10 +106,18 @@ fn walk_files(root: &Path, keep: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>,
     Ok(out)
 }
 
-pub(crate) fn parse(format: SourceFormat, path: &Path, tools: &Tools) -> Result<Parsed, String> {
+pub(crate) fn parse(
+    format: SourceFormat,
+    path: &Path,
+    tools: &Tools,
+    include_history: bool,
+) -> Result<Parsed, String> {
+    if include_history && !matches!(format, SourceFormat::Pass) {
+        return Err("--include-history reads the Git history of a pass store only".into());
+    }
     match format {
         SourceFormat::Sops => parse_sops(path, tools),
-        SourceFormat::Pass => parse_pass(path, tools),
+        SourceFormat::Pass => parse_pass(path, tools, include_history),
         SourceFormat::Gopass => parse_gopass(path, tools),
         _ => Err("not a Git-store source".into()),
     }
@@ -391,7 +399,76 @@ fn pass_like_item(name: &str, source_id: &str, body: &str) -> Item {
     )
 }
 
-fn parse_pass(root: &Path, tools: &Tools) -> Result<Parsed, String> {
+/// How many earlier revisions of one pass file are decrypted.
+const MAX_REVISIONS: usize = 20;
+
+/// Git on a store someone else may have written: no setting of the repository may start a program.
+fn git_run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let spec = ToolSpec::new("git", &["-c", "core.fsmonitor=false"])
+        .arg("-c")
+        .arg("log.showSignature=false")
+        .arg("-C")
+        .arg(root.to_string_lossy());
+    let spec = args
+        .iter()
+        .fold(spec, |spec, a| spec.arg(*a))
+        .max_stdout(MAX_PLAINTEXT);
+    Ok(tool_exec::run(&spec)
+        .map_err(|e| tool_error("git", e))?
+        .stdout)
+}
+
+fn gpg_spec(tools: &Tools) -> ToolSpec {
+    ToolSpec::new(&tools.gpg, &["--decrypt", "--batch", "--quiet"])
+        .pass_env(GPG_ENV)
+        .timeout(PROMPT_TIMEOUT)
+        .max_stdout(MAX_PLAINTEXT)
+}
+
+/// The earlier passwords of one file, oldest first, without repeats or the current one. A revision
+/// that cannot be decrypted (an old key) or is not text is left out and counted.
+fn pass_history(
+    root: &Path,
+    relpath: &str,
+    current: &str,
+    tools: &Tools,
+    unread: &mut usize,
+) -> Result<Vec<Value>, String> {
+    let max = format!("--max-count={MAX_REVISIONS}");
+    let log = git_run(root, &["log", &max, "--format=%H %cI", "--", relpath])?;
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen = current.to_string();
+    for line in String::from_utf8_lossy(&log).lines() {
+        let Some((revision, date)) = line.split_once(' ') else {
+            continue;
+        };
+        // A revision that deleted the file has no blob to read.
+        let Ok(blob) = git_run(
+            root,
+            &["cat-file", "blob", &format!("{revision}:./{relpath}")],
+        ) else {
+            continue;
+        };
+        let mut spec = gpg_spec(tools);
+        spec.stdin = Some(blob);
+        let Some(body) = tool_exec::run(&spec)
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+        else {
+            *unread += 1;
+            continue;
+        };
+        let value = body.lines().next().unwrap_or("").trim_end_matches('\r');
+        if value != seen {
+            seen = value.to_string();
+            out.push(json!({ "value": value, "saved_at": date }));
+        }
+    }
+    out.reverse();
+    Ok(out)
+}
+
+fn parse_pass(root: &Path, tools: &Tools, include_history: bool) -> Result<Parsed, String> {
     let meta =
         std::fs::metadata(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?;
     if !meta.is_dir() {
@@ -423,21 +500,28 @@ fn parse_pass(root: &Path, tools: &Tools) -> Result<Parsed, String> {
     let mut items = Vec::new();
     let mut archived = Vec::new();
     let mut manifest = Vec::new();
+    let mut unread = 0;
     for file in &files {
         let relpath = rel(root, file);
         let name = relpath.strip_suffix(".gpg").unwrap_or(&relpath).to_string();
         let ciphertext = std::fs::read(file).map_err(|e| format!("cannot read {relpath}: {e}"))?;
         manifest.push((relpath.clone(), hash(&ciphertext)));
-        let spec = ToolSpec::new(&tools.gpg, &["--decrypt", "--batch", "--quiet"])
-            .arg(file.to_string_lossy())
-            .pass_env(GPG_ENV)
-            .timeout(PROMPT_TIMEOUT)
-            .max_stdout(MAX_PLAINTEXT);
+        let spec = gpg_spec(tools).arg(file.to_string_lossy());
         let plain = tool_exec::run(&spec)
             .map_err(|e| format!("{relpath}: {}", tool_error("gpg", e)))?
             .stdout;
         match String::from_utf8(plain) {
-            Ok(body) => items.push(pass_like_item(&name, &relpath, &body)),
+            Ok(body) => {
+                let mut item = pass_like_item(&name, &relpath, &body);
+                if include_history {
+                    let current = item.entry["api_key"].as_str().unwrap_or("").to_string();
+                    let history = pass_history(root, &relpath, &current, tools, &mut unread)?;
+                    if !history.is_empty() {
+                        item.entry["version_history"] = json!(history);
+                    }
+                }
+                items.push(item)
+            }
             Err(e) => archived.push(ArchivedItem {
                 source_id: relpath.clone(),
                 source_hash: hash(e.as_bytes()),
@@ -450,6 +534,11 @@ fn parse_pass(root: &Path, tools: &Tools) -> Result<Parsed, String> {
                 },
             }),
         }
+    }
+    if unread > 0 {
+        warnings.push(format!(
+            "{unread} earlier revision(s) could not be decrypted and were left out"
+        ));
     }
     Ok(Parsed {
         format: SourceFormat::Pass,
@@ -692,7 +781,7 @@ case "$last" in
   *blob.gpg) printf '\377\376binary';;
 esac"#,
         );
-        let parsed = parse_pass(&store, &tools("x", &gpg, "x")).unwrap();
+        let parsed = parse_pass(&store, &tools("x", &gpg, "x"), false).unwrap();
         assert_eq!(parsed.items.len(), 1);
         let item = &parsed.items[0];
         assert_eq!(item.name, "email/gmail");
@@ -719,13 +808,68 @@ esac"#,
     }
 
     #[test]
+    fn pass_history_lists_earlier_passwords_oldest_first_and_counts_what_it_cannot_read() {
+        let dir = scratch();
+        let store = dir.join("store");
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&store)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {}", args[0]);
+        };
+        std::fs::create_dir_all(&store).unwrap();
+        git(&["init", "-q"]);
+        for body in ["first", "locked", "second", "second\nnote", "third"] {
+            write(&store.join("a.gpg"), body);
+            git(&["add", "a.gpg"]);
+            git(&["commit", "-qm", "step"]);
+        }
+        // The stub's ciphertext is the plaintext, and one revision refuses to decrypt.
+        let gpg = stub(
+            &dir,
+            "gpg",
+            r#"if [ "$1" = "--version" ]; then echo "gpg stub"; exit 0; fi
+for last; do :; done
+if [ "$last" = "--quiet" ]; then body=$(cat); else body=$(cat "$last"); fi
+[ "$body" = locked ] && exit 2
+printf '%s' "$body""#,
+        );
+        let tools = tools("x", &gpg, "x");
+        let parsed = parse_pass(&store, &tools, true).unwrap();
+        let values: Vec<&str> = parsed.items[0].entry["version_history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(values, ["first", "second"]);
+        assert!(parsed
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("1 earlier revision")));
+
+        let plain = parse_pass(&store, &tools, false).unwrap();
+        assert!(plain.items[0].entry.get("version_history").is_none());
+        let refused = parse(SourceFormat::Gopass, &store, &tools, true).unwrap_err();
+        assert!(refused.contains("pass store only"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_pass_store_is_not_touched_by_an_import() {
         let dir = scratch();
         let store = dir.join("store");
         write(&store.join("a.gpg"), "ct");
         let gpg = stub(&dir, "gpg", "printf 'pw\\n'");
         let before = hash(&std::fs::read(store.join("a.gpg")).unwrap());
-        let parsed = parse_pass(&store, &tools("x", &gpg, "x")).unwrap();
+        let parsed = parse_pass(&store, &tools("x", &gpg, "x"), false).unwrap();
         assert_eq!(hash(&std::fs::read(store.join("a.gpg")).unwrap()), before);
         // The manifest that stands in for the source records each file's hash.
         let manifest: Value = serde_json::from_slice(&parsed.source_bytes).unwrap();
