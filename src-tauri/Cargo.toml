@@ -44,6 +44,7 @@ hex               = "0.4"
 # A3: where an export actually lands on disk (write_export_file), rather than
 # a WebKitGTK `<a download>` click the webview has no handler for.
 dirs              = "7"
+tauri-plugin-mcp-bridge = { version = "0.13.3", optional = true }
 
 # Caps Lock from GDK's keymap (A4). Linux only: glib-sys needs pkg-config and the
 # GTK headers, which a Windows build has neither of, and the Windows path of
@@ -57,3 +58,8 @@ workspace = true
 
 [dev-dependencies]
 tauri = { version = "2.12", features = ["tray-icon", "test"] }
+
+[features]
+# Development only: lets the screenshot tooling drive the running window. Never part of a release
+# (no default, and release builds name their features).
+ui-test = ["dep:tauri-plugin-mcp-bridge"]
