@@ -90,7 +90,7 @@ jobs:
             -H 'Content-Type: application/x-amz-json-1.1' \
             -H 'X-Amz-Target: secretsmanager.CreateSecret' \
             -H 'Authorization: AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/secretsmanager/aws4_request, SignedHeaders=host, Signature=x' \
-            -d '{"Name":"live/db","SecretString":"live-aws-secret-value-0001"}'
+            -d '{"Name":"live/db","ClientRequestToken":"00000000-0000-0000-0000-000000000001","SecretString":"live-aws-secret-value-0001"}'
       - name: Install system dependencies
         run: |
           sudo apt-get update
