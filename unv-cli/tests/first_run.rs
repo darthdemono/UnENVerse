@@ -205,3 +205,83 @@ fn a_secret_phrase_is_accepted_and_never_printed() {
         "the words must not be printed: {text}"
     );
 }
+
+// First-run matrix (R38): broken or unusual starting states. Each row says what is wrong, leaves
+// the files as they were, and works on a retry once the cause is fixed.
+
+fn stderr_of(o: &std::process::Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn created(tag: &str) -> (std::path::PathBuf, String) {
+    let dir = scratch(tag);
+    let pw = long_password();
+    let o = unv(&dir, Some(&pw), &["--init", "status"]);
+    assert!(o.status.success(), "{}", stderr_of(&o));
+    (dir, pw)
+}
+
+#[test]
+fn a_vault_with_no_salt_says_so_and_no_new_salt_is_written() {
+    let (dir, pw) = created("nosalt");
+    let salt = std::fs::read(dir.join("vault.salt")).unwrap();
+    std::fs::remove_file(dir.join("vault.salt")).unwrap();
+    for args in [&["status"][..], &["--init", "status"][..]] {
+        let o = unv(&dir, Some(&pw), args);
+        assert!(!o.status.success());
+        assert!(stderr_of(&o).contains("is missing"), "{}", stderr_of(&o));
+        assert!(!dir.join("vault.salt").exists());
+    }
+    std::fs::write(dir.join("vault.salt"), salt).unwrap();
+    assert!(unv(&dir, Some(&pw), &["status"]).status.success());
+}
+
+#[test]
+fn a_truncated_salt_is_reported_as_corrupt_and_left_alone() {
+    let (dir, pw) = created("shortsalt");
+    let salt = std::fs::read(dir.join("vault.salt")).unwrap();
+    std::fs::write(dir.join("vault.salt"), &salt[..4]).unwrap();
+    let o = unv(&dir, Some(&pw), &["status"]);
+    assert!(!o.status.success());
+    assert!(stderr_of(&o).contains("corrupt"), "{}", stderr_of(&o));
+    assert_eq!(std::fs::read(dir.join("vault.salt")).unwrap().len(), 4);
+    std::fs::write(dir.join("vault.salt"), salt).unwrap();
+    assert!(unv(&dir, Some(&pw), &["status"]).status.success());
+}
+
+#[test]
+fn a_salt_with_no_database_is_no_vault_until_init() {
+    let dir = scratch("saltonly");
+    std::fs::write(dir.join("vault.salt"), [7u8; 16]).unwrap();
+    let pw = long_password();
+    let o = unv(&dir, Some(&pw), &["status"]);
+    assert_eq!(o.status.code(), Some(7), "{}", stderr_of(&o));
+    assert!(!dir.join("vault.db").exists());
+    assert!(unv(&dir, Some(&pw), &["--init", "status"]).status.success());
+    assert!(unv(&dir, Some(&pw), &["status"]).status.success());
+}
+
+#[test]
+fn a_path_with_spaces_and_accents_works() {
+    let dir = scratch("odd").join("J\u{f6}hn D\u{f6}e's vault \u{2713}");
+    std::fs::create_dir_all(&dir).unwrap();
+    let pw = long_password();
+    assert!(unv(&dir, Some(&pw), &["--init", "status"]).status.success());
+    assert!(unv(&dir, Some(&pw), &["status"]).status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_data_folder_fails_cleanly_and_works_once_writable() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("readonly");
+    let set = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    let pw = long_password();
+    set(0o500);
+    let o = unv(&dir, Some(&pw), &["--init", "status"]);
+    let left = std::fs::read_dir(&dir).unwrap().count();
+    set(0o700);
+    assert!(!o.status.success(), "{}", stderr_of(&o));
+    assert_eq!(left, 0, "nothing is left behind");
+    assert!(unv(&dir, Some(&pw), &["--init", "status"]).status.success());
+}
