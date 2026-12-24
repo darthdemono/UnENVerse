@@ -27,7 +27,7 @@
       <p>UnENVerse is open-source software published by Jubair Hasan (DarthDemono) under the Apache-2.0 licence. The maintainer does not operate a service that collects data from the software. Questions about this policy go to the <a href="https://github.com/darthdemono/UnENVerse/issues">issue tracker</a>. Never put a real secret in an issue.</p>
 
       <h2>What the software stores, and where</h2>
-      <p>The vault holds API keys, passwords, tokens, cookies, certificates, SSH and GPG keys, authenticator seeds, recovery codes, connection strings and the notes, tags and identities you attach to them. All of it is kept on your own machine in one SQLCipher database, encrypted with a key derived from your master password through Argon2id. The master password is never written to disk and never sent anywhere. There is no recovery if you forget it.</p>
+      <p>The vault holds API keys, passwords, tokens, cookies, certificates, SSH and GPG keys, authenticator seeds, recovery codes, connection strings and the notes, tags and identities you attach to them. All of it is kept on your own machine in one SQLCipher database, encrypted with a key derived from your master password through Argon2id. The master password is never written to disk. Opening a vault on your own machine derives the key there and sends the password nowhere. Signing in to a server you set up is different, and the next section says what travels. There is no recovery if you forget it.</p>
       <ul>
         <li><strong>Audit log and config history.</strong> Every add, update, delete and read is recorded in the same local vault in a hash-chained log, so tampering is detectable. Each row records the action, the entry name, the time, the acting user and a short detail line.</li>
         <li><strong>Backups and exports.</strong> You create them, you choose where they go, and you control their retention. UnENVerse does not copy your vault anywhere on its own. A rendered file, a clipboard value or a process environment is outside the vault and outside this policy once it exists.</li>
@@ -40,6 +40,9 @@
         <li><strong>Update check.</strong> Only when you press the update button, the desktop app contacts the project's release feed on GitHub and downloads a newer version if you ask it to. GitHub sees the request as it sees any download, including your IP address. The signature and checksum are verified before anything is installed. The same applies to the signed provider catalogue.</li>
         <li><strong>Services you configure.</strong> Commands that talk to a provider on your behalf (for example <code>unv curl</code>, certificate issuing, or checking a login) send your request, including the credential you chose to use, to that provider and nobody else. The provider's own privacy policy applies to what it receives.</li>
         <li><strong>Team use (optional).</strong> If you connect the app or <code>unv</code> to a UnvServer, your entries, audit rows and approvals travel to the server address you entered, and are shared with the users and nodes you grant access to. You or your organisation run that server, so you are the controller of that data, retention and deletion. The maintainer has no access to it.</li>
+        <li><strong>Signing in to a server as its owner.</strong> When you point the app or <code>unv</code> at your own UnvServer and sign in as the owner, your master password is sent to that server in the sign-in request, and the server derives the vault key from it. It goes to the address you entered and to nobody else.</li>
+        <li><strong>Signing in as a user.</strong> A user of a server sends their own username and password (and a one-time code if set), or an API token, not the master password. The desktop app's Open to LAN mode refuses owner sign-in, so the master password does not cross the network there.</li>
+        <li><strong>Transport.</strong> A server started with <code>--tls</code>, or placed behind a TLS proxy, encrypts these sign-ins. The app and <code>unv</code> can pin the server certificate and check it before the password is sent. A server started without TLS speaks plain HTTP, so anyone on the path between you and it can read the password. <code>unv-server</code> listens only on <code>127.0.0.1</code> unless you change that. Do not expose it to a network without TLS.</li>
         <li><strong>Browser extension.</strong> It uses only native messaging to talk to the app installed on the same computer. It does not contact a remote server.</li>
         <li><strong>Sandboxed runs.</strong> <code>unv exec --sandbox</code> on Linux runs the child process with no network.</li>
       </ul>
@@ -57,7 +60,7 @@
       <p>The software is a tool for managing credentials and is not directed at children.</p>
 
       <h2>Changes</h2>
-      <p>This page changes through the public repository, so every edit is visible in its history. Last updated 2026-12-16.</p>
+      <p>This page changes through the public repository, so every edit is visible in its history. Last updated 2026-12-24.</p>
 
       <p class="small">See also the <a href="/security/">security page</a>, which explains what is protected and what is not.</p>
     </div>
