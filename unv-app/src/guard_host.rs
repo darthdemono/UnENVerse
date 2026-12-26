@@ -96,14 +96,58 @@ pub fn serve<R: Read, W: Write>(
     Ok(())
 }
 
+fn request_op(request: &[u8]) -> Option<Value> {
+    serde_json::from_slice::<Value>(request).ok()
+}
+
+/// One request against an open vault: a browser op (R37) or a paste check. The boolean says the
+/// vault was changed and the caller must save it before sending the answer.
+pub fn dispatch(request: &[u8], vault: &mut Value) -> (Value, bool) {
+    let msg = request_op(request).unwrap_or(Value::Null);
+    let op = msg.get("op").and_then(Value::as_str).unwrap_or("");
+    if !crate::browser::OPS.contains(&op) {
+        return (handle(request, Ok(vault)), false);
+    }
+    let out = crate::browser::handle(vault, &msg);
+    if let Some(value) = &out.released {
+        crate::matlog::remember(vault, "browser");
+        let origin = msg.get("origin").and_then(Value::as_str).unwrap_or("");
+        crate::matlog::note("browser_fill", origin, value);
+    }
+    (out.reply, out.changed)
+}
+
 /// Runs the host on this process's stdin and stdout until the browser closes the pipe.
-pub fn run(access: &crate::access::Access) -> crate::error::CliResult {
+///
+/// Each request goes to the unlocked desktop when it allows the browser (it is then the only
+/// holder of the key), and otherwise to `open`, which works with a server, a cached session or
+/// `UNV_PASSWORD`. `open` runs again for every request, so a lock is noticed at once.
+pub fn run(
+    mut open: impl FnMut() -> crate::error::CliResult<crate::access::Access>,
+) -> crate::error::CliResult {
+    let io = |e: std::io::Error| crate::error::CliError::from(e.to_string());
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    serve(&mut stdin.lock(), &mut stdout.lock(), || {
-        access.load_vault().map_err(|e| e.message)
-    })
-    .map_err(|e| crate::error::CliError::from(e.to_string()))
+    let (mut r, mut w) = (stdin.lock(), stdout.lock());
+    while let Some(req) = read_frame(&mut r, MAX_FRAME).map_err(io)? {
+        let reply = match crate::bridge::relay(&req) {
+            Some(reply) => reply,
+            None => match open().and_then(|a| a.load_vault().map(|v| (a, v))) {
+                Ok((access, mut vault)) => {
+                    let (reply, changed) = dispatch(&req, &mut vault);
+                    match changed.then(|| access.save(&vault)) {
+                        Some(Err(e)) => {
+                            json!({ "ok": false, "error": "save", "message": e.message })
+                        }
+                        _ => reply,
+                    }
+                }
+                Err(e) => json!({ "ok": false, "error": "unavailable", "message": e.message }),
+            },
+        };
+        write_frame(&mut w, reply.to_string().as_bytes()).map_err(io)?;
+    }
+    Ok(())
 }
 
 /// The name browsers know the host by. It appears in the extension and in the host manifest.
