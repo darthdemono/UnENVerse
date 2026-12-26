@@ -1,0 +1,87 @@
+/* The app's own tokens (src/css/base.css); the popup follows the system light or dark setting. */
+:root {
+  --bg: #0e0e0e;
+  --surface: #161616;
+  --border: #252525;
+  --text: #e4e4e4;
+  --accent: #7364c9;
+  --danger: #e0645c;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f6f6f8;
+    --surface: #fff;
+    --border: #d8d8e0;
+    --text: #16161a;
+    --accent: #5546b0;
+    --danger: #b3261e;
+  }
+}
+body {
+  width: 340px;
+  margin: 0;
+  padding: 12px;
+  font:
+    14px system-ui,
+    sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+h1 {
+  font-size: 15px;
+  margin: 0;
+}
+.dim {
+  opacity: 0.7;
+  margin: 2px 0 8px;
+  overflow-wrap: anywhere;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.card.warn,
+#confirm {
+  border-color: var(--danger);
+}
+#confirm {
+  background: var(--surface);
+  border: 2px solid var(--danger);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+button,
+input[type="number"] {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 10px;
+  margin: 4px 6px 0 0;
+}
+button {
+  cursor: pointer;
+}
+button.primary {
+  border-color: var(--accent);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+}
+output {
+  display: block;
+  font-family: monospace;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+}
+details,
+.row {
+  display: block;
+  margin-top: 8px;
+}

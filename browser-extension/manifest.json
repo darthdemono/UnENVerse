@@ -1,9 +1,22 @@
 {
   "manifest_version": 3,
-  "name": "UnENVerse paste guard",
-  "version": "0.1.0",
-  "description": "Stops you pasting a secret your vault holds into an AI chat. Checks run on this computer, against your vault, and nothing is sent anywhere.",
-  "permissions": ["nativeMessaging"],
+  "name": "UnENVerse",
+  "version": "0.2.0",
+  "description": "Fills and saves logins from your own vault, knows when one site asks for another site's password, and stops secrets being pasted into AI chats. Nothing leaves this computer.",
+  "permissions": ["nativeMessaging", "activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "action": {
+    "default_title": "UnENVerse",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "fill-login": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+U"
+      },
+      "description": "Fill the login on this page"
+    }
+  },
   "background": {
     "service_worker": "background.js",
     "scripts": ["background.js"]
@@ -28,7 +41,10 @@
     }
   ],
   "browser_specific_settings": {
-    "gecko": { "id": "guard@unenverse.io", "strict_min_version": "121.0" }
+    "gecko": {
+      "id": "guard@unenverse.io",
+      "strict_min_version": "121.0"
+    }
   },
   "minimum_chrome_version": "121"
 }
