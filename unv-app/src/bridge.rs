@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 
 /// Largest request body accepted; the only request is a few bytes.
-pub const MAX_REQUEST: usize = 4096;
+pub const MAX_REQUEST: usize = 64 * 1024;
 /// Largest response the client will read (a vault of flagged entries).
 pub const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 /// How long either side waits on the other; a locked desktop must answer well inside a second.
@@ -74,6 +74,10 @@ pub fn write_frame(w: &mut impl Write, body: &[u8]) -> Result<(), String> {
     w.flush().map_err(|e| e.to_string())
 }
 
+/// Answers the browser host's requests on the desktop (R37). Present only while the person allows
+/// the browser extension; it is the one bridge op that may write.
+pub type BrowserHandler = std::sync::Arc<dyn Fn(&[u8]) -> Value + Send + Sync>;
+
 /// Turn one request frame into the response JSON. Pure, so the parser can be fuzzed directly.
 pub fn handle_request(body: &[u8], provider: &dyn Fn() -> Result<Value, String>) -> Value {
     let req: Value = match serde_json::from_slice(body) {
@@ -91,7 +95,28 @@ pub fn handle_request(body: &[u8], provider: &dyn Fn() -> Result<Value, String>)
 }
 
 #[cfg(unix)]
-pub use unix::{fetch_snapshot, peer_pid, serve, BridgeServer, Seen};
+pub use unix::{fetch_snapshot, peer_pid, relay, serve, serve_with, BridgeServer, Seen};
+
+#[cfg(not(unix))]
+pub fn relay(_request: &[u8]) -> Option<Value> {
+    None
+}
+
+#[cfg(not(unix))]
+pub fn serve_with(
+    path: PathBuf,
+    provider: std::sync::Arc<dyn Fn() -> Result<Value, String> + Send + Sync>,
+    _browser: Option<BrowserHandler>,
+) -> Result<BridgeServer, String> {
+    serve(path, provider)
+}
+
+/// The request inside a `browser` envelope.
+#[cfg(unix)]
+fn browser_request(body: &[u8]) -> Option<Vec<u8>> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    (v.get("op")?.as_str()? == "browser").then(|| v["request"].to_string().into_bytes())
+}
 
 #[cfg(not(unix))]
 pub fn fetch_snapshot() -> Result<Option<Value>, crate::error::CliError> {
@@ -201,6 +226,15 @@ mod unix {
         path: PathBuf,
         provider: Arc<dyn Fn() -> Result<Value, String> + Send + Sync>,
     ) -> Result<BridgeServer, String> {
+        serve_with(path, provider, None)
+    }
+
+    /// [`serve`] plus the browser op.
+    pub fn serve_with(
+        path: PathBuf,
+        provider: Arc<dyn Fn() -> Result<Value, String> + Send + Sync>,
+        browser: Option<BrowserHandler>,
+    ) -> Result<BridgeServer, String> {
         if let Some(dir) = path.parent() {
             std::fs::DirBuilder::new()
                 .recursive(true)
@@ -242,9 +276,10 @@ mod unix {
                             });
                         }
                         let provider = Arc::clone(&provider);
+                        let browser = browser.clone();
                         let live = Arc::clone(&live);
                         std::thread::spawn(move || {
-                            let _ = answer(stream, provider.as_ref());
+                            let _ = answer(stream, provider.as_ref(), browser.as_ref());
                             live.fetch_sub(1, Ordering::SeqCst);
                         });
                     }
@@ -266,14 +301,37 @@ mod unix {
     fn answer(
         mut s: UnixStream,
         provider: &dyn Fn() -> Result<Value, String>,
+        browser: Option<&BrowserHandler>,
     ) -> Result<(), String> {
         s.set_nonblocking(false).map_err(|e| e.to_string())?;
         let t = Some(Duration::from_millis(IO_TIMEOUT_MS));
         s.set_read_timeout(t).map_err(|e| e.to_string())?;
         s.set_write_timeout(t).map_err(|e| e.to_string())?;
         let body = read_frame(&mut s, MAX_REQUEST)?;
-        let resp = handle_request(&body, provider);
+        let resp = match browser_request(&body) {
+            Some(inner) => match browser {
+                Some(handler) => handler(&inner),
+                None => {
+                    json!({ "ok": false, "code": "off", "error": "the browser is not allowed" })
+                }
+            },
+            None => handle_request(&body, provider),
+        };
         write_frame(&mut s, resp.to_string().as_bytes())
+    }
+
+    /// Hands a browser host request to the desktop. `None` when there is no desktop to answer or
+    /// it does not allow the browser, so the host falls back to opening the vault itself.
+    pub fn relay(request: &[u8]) -> Option<Value> {
+        let request: Value = serde_json::from_slice(request).ok()?;
+        let mut s = UnixStream::connect(socket_path()).ok()?;
+        let t = Some(Duration::from_secs(10));
+        s.set_read_timeout(t).ok()?;
+        s.set_write_timeout(t).ok()?;
+        let body = json!({ "op": "browser", "request": request }).to_string();
+        write_frame(&mut s, body.as_bytes()).ok()?;
+        let reply: Value = serde_json::from_slice(&read_frame(&mut s, MAX_RESPONSE).ok()?).ok()?;
+        (reply.get("code").and_then(Value::as_str) != Some("off")).then_some(reply)
     }
 
     /// Ask the desktop for the served vault. `Ok(None)`: no socket, so use the normal path.

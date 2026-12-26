@@ -89,6 +89,12 @@ fn seed_of(entry: &Value) -> CliResult<Option<(String, totp::Params)>> {
     Ok(Some((secret, params)))
 }
 
+/// The current code of an entry's seed, for the browser host.
+pub(crate) fn live_of(entry: &Value) -> Result<String, String> {
+    let (secret, params) = require_seed(entry).map_err(|e| e.message)?;
+    totp::live_code_with(&secret, &params, false).map(|l| l.code)
+}
+
 fn require_seed(entry: &Value) -> CliResult<(String, totp::Params)> {
     seed_of(entry)?.ok_or_else(|| {
         CliError::not_found(format!(

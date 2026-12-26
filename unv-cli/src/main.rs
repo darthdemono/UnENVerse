@@ -3368,6 +3368,11 @@ fn run(cli: &Cli) -> CliResult {
                     force,
                 },
         } => return backup::restore_archive(file, backup_password.as_deref(), *force, cli.yes),
+        // The browser host opens the vault per request, and not at all while the unlocked
+        // desktop answers for it: asking for a password here would read the browser's pipe.
+        Commands::Guard {
+            cmd: GuardCmd::Host,
+        } => return unv_app::guard_host::run(|| open_access(&auth)),
         _ => {}
     }
 
@@ -4936,7 +4941,7 @@ fn dispatch(cli: &Cli, a: &Access) -> CliResult {
         }
         Commands::Guard { cmd } => match cmd {
             GuardCmd::Check => unv_app::guard_cmd::check(a),
-            GuardCmd::Host => unv_app::guard_host::run(a),
+            GuardCmd::Host => unreachable!("handled before the vault is opened"),
             GuardCmd::InstallHost {
                 browser,
                 extension_id,
