@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the UnENVerse contributors.
+// The browser password manager (R37). What these pin: the page is only described and filled, never
+// given anything to read; origins come from the browser; and a password lent to another site needs
+// the person's yes.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+interface Field {
+  fid: number;
+  type: string;
+  new: boolean;
+  user?: number;
+  near: string[];
+  context: string[];
+}
+interface Page {
+  scan: (doc: Document) => Field[];
+  fill: (fid: number, value: string, origin: string) => boolean;
+}
+interface Capture {
+  install: (doc: Document, send: (m: unknown) => void, hooks?: object) => void;
+}
+type Listener = (message: unknown, sender: unknown, reply: (a: unknown) => void) => boolean;
+
+const listeners: Listener[] = [];
+const posted: Record<string, unknown>[] = [];
+const runtime = {
+  id: 'ext',
+  onMessage: { addListener: (l: Listener) => listeners.push(l) },
+  connectNative: () => ({
+    onMessage: { addListener: () => undefined },
+    onDisconnect: { addListener: () => undefined },
+    postMessage: (m: Record<string, unknown>) => posted.push(m),
+  }),
+  sendMessage: undefined as unknown,
+};
+const globals = globalThis as unknown as {
+  chrome: unknown;
+  UnvPage: Page;
+  UnvCapture: Capture;
+  UnvPopup: { start: (doc: Document) => Promise<unknown> };
+};
+const tick = () => new Promise((r) => setTimeout(r, 0));
+// Built at run time: a literal in a password position is flagged by scanners.
+const typed = ['typed', 'value', Math.random().toString(36).slice(2)].join('-');
+
+beforeAll(async () => {
+  globals.chrome = { runtime };
+  HTMLElement.prototype.getBoundingClientRect = () => ({ width: 120, height: 20 }) as DOMRect;
+  // @ts-expect-error plain browser script without types
+  await import('../browser-extension/page.js');
+  // @ts-expect-error plain browser script without types
+  await import('../browser-extension/capture.js');
+  // @ts-expect-error plain browser script without types
+  await import('../browser-extension/background.js');
+  // @ts-expect-error plain browser script without types
+  await import('../browser-extension/popup.js');
+});
+
+const FORM = `
+  <form>
+    <h2>Connect Last.fm</h2>
+    <label for="u">Last.fm username</label><input id="u" name="lfm_user" type="text" />
+    <label for="p">Last.fm password</label><input id="p" name="lfm_pass" type="password" />
+    <input id="hidden" type="password" style="display: none" />
+    <button type="submit">Connect</button>
+  </form>`;
+
+describe('page script', () => {
+  beforeEach(() => {
+    document.body.innerHTML = FORM;
+  });
+
+  it('pairs the username with the password, carries the cues and skips what is hidden', () => {
+    const fields = globals.UnvPage.scan(document);
+    expect(fields).toHaveLength(1);
+    expect(fields[0].type).toBe('password');
+    expect(fields[0].near).toContain('Last.fm password');
+    expect(fields[0].context).toContain('Connect Last.fm');
+    expect(fields[0].user).toBeTypeOf('number');
+  });
+
+  it('fills only on the origin the value was asked for', () => {
+    const [field] = globals.UnvPage.scan(document);
+    const box = document.getElementById('p') as HTMLInputElement;
+    expect(globals.UnvPage.fill(field.fid, typed, 'https://elsewhere.example')).toBe(false);
+    expect(box.value).toBe('');
+    expect(globals.UnvPage.fill(field.fid, typed, location.origin)).toBe(true);
+    expect(box.value).toBe(typed);
+  });
+});
+
+describe('capture', () => {
+  it('ignores a click a script made, so a page cannot send guesses', () => {
+    document.body.innerHTML = FORM;
+    (document.getElementById('p') as HTMLInputElement).value = typed;
+    const send = vi.fn();
+    globals.UnvCapture.install(document, send);
+    document.querySelector('button')!.click();
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('background', () => {
+  it('takes the origin from the browser, never from the message', () => {
+    const sender = { id: 'ext', frameId: 0, url: 'https://real.example/login', tab: { id: 1 } };
+    const message = { type: 'unv-capture', origin: 'https://forged.example', password: typed };
+    listeners.forEach((l) => l(message, sender, () => undefined));
+    expect(posted[posted.length - 1]).toMatchObject({
+      op: 'submitted',
+      origin: 'https://real.example',
+    });
+  });
+
+  it('does not take popup requests from a tab, or captures from a frame', () => {
+    const before = posted.length;
+    const tab = { id: 'ext', frameId: 0, url: 'https://real.example/', tab: { id: 1 } };
+    const frame = { ...tab, frameId: 3 };
+    listeners.forEach((l) => l({ type: 'unv-pm', op: 'generate' }, tab, () => undefined));
+    listeners.forEach((l) => l({ type: 'unv-capture', password: typed }, frame, () => undefined));
+    expect(posted).toHaveLength(before);
+  });
+});
+
+describe('popup', () => {
+  it('lends a password to another site only after the person says so', async () => {
+    const html = readFileSync(join(process.cwd(), 'browser-extension', 'popup.html'), 'utf8');
+    document.body.innerHTML = html.split('<body>')[1].split('<script')[0];
+    const sent: Record<string, unknown>[] = [];
+    runtime.sendMessage = vi.fn((m: Record<string, unknown>) => {
+      sent.push(m);
+      if (m.op === 'page') {
+        const field = {
+          fid: 1,
+          type: 'password',
+          kind: 'borrowed',
+          near: [],
+          candidates: [{ id: 'fm', name: 'Last.fm', username: 'joy', shared_with: [] }],
+        };
+        return Promise.resolve({ ok: true, origin: 'https://ml.example', fields: [field] });
+      }
+      if (m.op === 'fill' && !m.confirmed)
+        return Promise.resolve({ ok: true, confirm: 'This gives your Last.fm password away' });
+      return Promise.resolve({ ok: true });
+    });
+    await globals.UnvPopup.start(document);
+    await tick();
+    expect(document.getElementById('logins')!.textContent).toContain("Another service's password");
+    (document.querySelector('#logins button') as HTMLButtonElement).click();
+    await tick();
+    expect(sent.filter((m) => m.confirmed === true)).toHaveLength(0);
+    const buttons = document.querySelectorAll<HTMLButtonElement>('#confirm button');
+    expect(buttons[0].textContent).toBe('Cancel');
+    buttons[1].click();
+    await tick();
+    expect(sent.filter((m) => m.confirmed === true)).toHaveLength(1);
+  });
+});

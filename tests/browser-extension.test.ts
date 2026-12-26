@@ -21,11 +21,11 @@ const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as
 };
 
 describe('manifest policy', () => {
-  it('asks for native messaging and nothing else', () => {
-    expect(manifest.permissions).toEqual(['nativeMessaging']);
+  it('asks for no site up front: the current tab on a click, other sites one at a time', () => {
+    expect(manifest.permissions).toEqual(['nativeMessaging', 'activeTab', 'scripting', 'storage']);
     expect(manifest.host_permissions).toBeUndefined();
     expect(manifest.optional_permissions).toBeUndefined();
-    expect(manifest.optional_host_permissions).toBeUndefined();
+    expect(manifest.optional_host_permissions).toEqual(['https://*/*', 'http://*/*']);
   });
 
   it('exposes nothing to web pages and keeps the default content security policy', () => {
@@ -54,9 +54,19 @@ describe('manifest policy', () => {
   });
 
   it('makes no network request anywhere in the extension', () => {
-    for (const f of ['background.js', 'content.js', 'guard-core.js']) {
+    const files = [
+      'background.js',
+      'content.js',
+      'guard-core.js',
+      'page.js',
+      'capture.js',
+      'popup.js',
+    ];
+    for (const f of files) {
       const src = readFileSync(join(dir, f), 'utf8');
       expect(src, f).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource/);
+      // Entry names and page words are data: they reach a document as text, never as markup.
+      expect(src, f).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/);
     }
   });
 });

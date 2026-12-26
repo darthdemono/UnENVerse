@@ -1325,7 +1325,7 @@
       ],
       "ui": [],
       "tauri": [],
-      "note": "R35 slice 1: a pipe filter for terminal agents and editors that reads text on stdin; the desktop has no stdin. The browser extension that guards web chats is a later slice and will call the same matcher.",
+      "note": "R37: `guard host` also serves the browser password manager; the desktop switch for it is browser_set_enabled. R35 slice 1: a pipe filter for terminal agents and editors that reads text on stdin; the desktop has no stdin. The browser extension that guards web chats is a later slice and will call the same matcher.",
       "cli_flags": []
     },
     {
@@ -1349,7 +1349,8 @@
       ],
       "tauri": [
         "bridge_status",
-        "bridge_set_enabled"
+        "bridge_set_enabled",
+        "browser_set_enabled"
       ],
       "note": "R18: the app switches the desktop bridge on and flags entries; the CLI side is --no-bridge, --allow-prompt and --local-scripts on entry add/set, and it reads through the socket when one exists.",
       "cli_flags": [
