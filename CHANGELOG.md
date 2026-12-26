@@ -4,6 +4,12 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 
 ## Unreleased
 
+### Added
+
+- **The browser extension is a password manager (R37).** The toolbar popup fills, saves and updates logins and generates passwords. Switch it on with **Settings, Allow the browser extension**. Nothing is drawn inside web pages.
+- **It knows another service's password.** A field asking for your Last.fm password on another site is offered that entry, after one confirmation that names the site. The entry records who else holds the password, a password change lists those sites, and typing a known password somewhere new offers to record it. Look-alike sites get nothing.
+- The paste guard now also works against a locked-down local vault, through the unlocked desktop.
+
 ## 0.85.0 (2026-12-22)
 
 ### Added
