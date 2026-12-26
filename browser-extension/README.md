@@ -1,33 +1,37 @@
-# UnENVerse paste guard (browser extension)
+# UnENVerse browser extension
 
-Stops you pasting a secret your vault holds into an AI chat. It matches the **exact values** your vault holds, so a key with no recognisable prefix is caught and ordinary text is not.
+Fills and saves logins from your own vault, recognises when one site asks for another site's password, and stops you pasting a stored secret into an AI chat. Nothing is sent over the network.
 
-## How it works
+## Use
 
-1. A content script on the listed chat sites catches the `paste` event before the page sees it.
-2. It sends the pasted text to the extension's background script, which passes it to the local program `unv guard host` over the browser's native-messaging channel (stdin and stdout of a process the browser starts itself).
-3. The host matches the text against your vault and answers with the **names** of the entries found and where they sit in the text. It never sends a value, a hash or a fingerprint back.
-4. If nothing is found, the paste goes through unchanged. If something is found you choose: cancel, replace each secret with its `${Entry}` reference, or paste anyway.
+Open the toolbar popup on a page with a login. It lists the accounts that fit each field; **Fill** writes into the page. `Ctrl+Shift+U` fills without the popup, but only when every field has exactly one account of the site's own. Tick **Offer to save on this site** to be asked, in the popup, after you sign in there.
 
-No network request is made by the extension or the host. The extension has one permission, `nativeMessaging`, and no host permission; the content script runs only on the sites in `manifest.json`.
+## Another service's password
+
+A tracker asks for your Last.fm password, a sync tool for your Nextcloud one. The extension reads the words on and around each field and matches them against your entry names and the sites they are used on. Such a field is offered **that** entry, never the page's own, and the first fill asks you to confirm, naming the page. The yes is stored on the entry (`shared_with`), so:
+
+- the next fill needs no question,
+- the popup shows where else the password is held, with **Forget**,
+- when you change the password, you are told which sites still have the old one,
+- typing a known password on a new site offers to record it, and choosing it for a new account warns you.
+
+A second factor is never filled on another service's field. A page that imitates a site you have (`paypa1.com`, `paypal-login.com`) gets nothing, whatever its fields say.
+
+## What the page can see
+
+Only the value you fill into it. Nothing of the extension is drawn inside a page, so there is nothing to cover, restyle or click through. The page's address is always taken from the browser, never from the page. A typed password waits in the background script's memory for at most five minutes and is never written to storage.
 
 ## Install
 
-```sh
-unv login                                   # the host reads the vault through a cached session
-unv guard install-host --browser firefox    # or chrome / chromium with --extension-id <id>
-```
+1. In the desktop app: **Settings, Allow the browser extension**. Without a desktop, `unv login` to a server, or `UNV_PASSWORD`, works too.
+2. `unv guard install-host --browser firefox` (or `chrome` / `chromium` with `--extension-id <id>`).
+3. Load `browser-extension/` as an unpacked extension and restart the browser.
 
-Then load `browser-extension/` as an unpacked extension (`about:debugging` in Firefox, `chrome://extensions` with developer mode in Chrome) and restart the browser. For Chrome and Chromium, copy the extension id shown on `chrome://extensions` into `--extension-id`; the host only answers the extension named in its manifest.
+Only `password` entries are offered to the browser. An entry with `browser_fill: false` is never offered.
 
-## What it cannot do
+## Limits
 
-- It checks pastes, not typing, drag and drop, screenshots or text the page reads from elsewhere.
-- It only knows secrets that are in the vault. Import the ones you keep elsewhere first (`unv scan`, `unv migrate leaks`).
-- A locked vault cannot be checked: the paste goes through with a notice that it was not checked.
-- Pasting into a site that is not in the list is not checked.
-- Windows is not supported yet: the host needs a registry entry that `install-host` does not write.
-
-## Tests
-
-`tests/browser-extension.test.ts` pins the permission policy (a test fails if a host permission, a wider site match or a network permission is added), the rewriting logic and the paste interception.
+- Any program running as your user can ask the desktop what the extension can, as with local scripts. Keep the switch off on a shared account.
+- Top frame only: a login form inside an embedded frame is not filled.
+- Look-alike detection catches imitations of sites already on an entry, not every phishing page.
+- Passkeys, cards and identities are not filled. Windows is not supported yet.
