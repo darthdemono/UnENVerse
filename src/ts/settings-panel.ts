@@ -644,9 +644,16 @@ function wireBridgeRow(): void {
   box.disabled = false;
   const asked = document.getElementById('s-bridge-recent')!;
   asked.textContent = '';
-  invokeTauri<{ enabled: boolean; recent?: { at: string; pid: number | null }[] }>('bridge_status')
+  wireBrowserRow();
+  invokeTauri<{
+    enabled: boolean;
+    browser?: boolean;
+    recent?: { at: string; pid: number | null }[];
+  }>('bridge_status')
     .then((b) => {
       box.checked = b.enabled;
+      const ext = document.getElementById('s-browser') as HTMLInputElement | null;
+      if (ext) ext.checked = b.browser === true;
       // Newest first, five at most: enough to notice a program that should not be asking.
       const last = (b.recent ?? []).slice(-5).reverse();
       if (last.length)
@@ -665,6 +672,24 @@ function wireBridgeRow(): void {
       .then((b) => {
         box.checked = b.enabled;
         showToast(b.enabled ? 'Local scripts allowed' : 'Local scripts off', 'ok', 1500);
+      })
+      .catch((e: unknown) => {
+        box.checked = !want;
+        showToast(`Could not change it: ${String(e)}`, 'err', 3000);
+      });
+  };
+}
+
+/** R37: the "Allow the browser extension" switch. */
+function wireBrowserRow(): void {
+  const box = document.getElementById('s-browser') as HTMLInputElement | null;
+  if (!box) return;
+  box.onchange = () => {
+    const want = box.checked;
+    invokeTauri<{ browser: boolean }>('browser_set_enabled', { enabled: want })
+      .then((b) => {
+        box.checked = b.browser;
+        showToast(b.browser ? 'Browser extension allowed' : 'Browser extension off', 'ok', 1500);
       })
       .catch((e: unknown) => {
         box.checked = !want;

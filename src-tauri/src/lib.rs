@@ -317,6 +317,36 @@ fn bridge_enabled<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     bridge_flag_path(app).map(|p| p.exists()).unwrap_or(false)
 }
 
+/// R37: "Allow the browser extension", a separate switch from local scripts.
+fn browser_flag_path<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    bridge_flag_path(app).map(|p| p.with_file_name("browser.enabled"))
+}
+
+fn browser_enabled<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    browser_flag_path(app).map(|p| p.exists()).unwrap_or(false)
+}
+
+/// One browser request against the desktop's vault. A change is saved with the version it was
+/// read at, so it merges with whatever the window wrote meanwhile.
+fn browser_answer(db: &Path, key: &VaultKey, request: &[u8]) -> Result<serde_json::Value, String> {
+    let conn = vault_core::open_db(db, key)?;
+    let (version, doc) = vault_core::snapshot_vault(&conn)?;
+    let mut doc = doc.ok_or("Vault is empty")?;
+    let (reply, changed) = unv_app::guard_host::dispatch(request, &mut doc);
+    if changed {
+        let actor = vault_core::ensure_owner_user(&conn).ok();
+        vault_core::save_vault(
+            &conn,
+            doc,
+            vault_core::SaveCtx {
+                actor: actor.as_deref(),
+                expect_version: version.as_deref(),
+            },
+        )?;
+    }
+    Ok(reply)
+}
+
 /// Bring the bridge in line with "unlocked and switched on". Always stops the old listener
 /// first, so a lock, a quit or a switch-off unlinks the socket before the key is wiped.
 fn bridge_apply<R: tauri::Runtime>(
@@ -327,20 +357,33 @@ fn bridge_apply<R: tauri::Runtime>(
     let mut g = bridge.lock().map_err(|_| "Bridge state lock poisoned")?;
     let _ = g.take();
     let Some(key) = key else { return Ok(()) };
-    if !bridge_enabled(app) {
+    let (scripts, browser) = (bridge_enabled(app), browser_enabled(app));
+    if !scripts && !browser {
         return Ok(());
     }
     let db = db_path(app)?;
     let key = zeroize::Zeroizing::new(key);
+    let browser: Option<unv_app::bridge::BrowserHandler> = browser.then(|| {
+        let (db, key) = (db.clone(), key.clone());
+        std::sync::Arc::new(move |request: &[u8]| {
+            browser_answer(&db, &key, request).unwrap_or_else(
+                |e| serde_json::json!({ "ok": false, "error": "unavailable", "message": e }),
+            )
+        }) as unv_app::bridge::BrowserHandler
+    });
     let provider: std::sync::Arc<dyn Fn() -> Result<serde_json::Value, String> + Send + Sync> =
         std::sync::Arc::new(move || {
+            if !scripts {
+                return Err("Allow local scripts is off".to_string());
+            }
             let conn = vault_core::open_db(&db, &key)?;
             let (_, doc) = vault_core::snapshot_vault(&conn)?;
             doc.ok_or_else(|| "Vault is empty".to_string())
         });
-    *g = Some(unv_app::bridge::serve(
+    *g = Some(unv_app::bridge::serve_with(
         unv_app::bridge::socket_path(),
         provider,
+        browser,
     )?);
     Ok(())
 }
@@ -504,6 +547,8 @@ mod commands {
     #[derive(serde::Serialize)]
     pub struct BridgeStatus {
         pub enabled: bool,
+        /// Whether the browser extension may ask this unlocked desktop (R37).
+        pub browser: bool,
         pub serving: bool,
         pub socket: String,
         /// The last programs that asked, oldest first. Empty where the bridge does not run.
@@ -536,10 +581,31 @@ mod commands {
         let recent = Vec::new();
         Ok(BridgeStatus {
             enabled: bridge_enabled(&app),
+            browser: browser_enabled(&app),
             serving: server.is_some(),
             socket: unv_app::bridge::socket_path().display().to_string(),
             recent,
         })
+    }
+
+    /// Switch "Allow the browser extension" on or off. Takes effect at once when unlocked.
+    #[tauri::command]
+    pub fn browser_set_enabled<R: tauri::Runtime>(
+        app: AppHandle<R>,
+        state: State<VaultState>,
+        bridge: State<BridgeState>,
+        enabled: bool,
+    ) -> Result<BridgeStatus, String> {
+        let flag = browser_flag_path(&app)?;
+        if enabled {
+            ensure_parent(&flag)?;
+            fs::write(&flag, b"1").map_err(|e| e.to_string())?;
+        } else {
+            let _ = fs::remove_file(&flag);
+        }
+        let key = *state.0.lock().map_err(|_| "State lock poisoned")?;
+        bridge_apply(&app, &bridge.0, key)?;
+        bridge_status(app, bridge)
     }
 
     /// Switch "Allow local scripts" on or off. Takes effect at once when unlocked.
@@ -3173,6 +3239,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             commands::get_audit_log,
             commands::bridge_status,
             commands::bridge_set_enabled,
+            commands::browser_set_enabled,
             commands::vault_identity,
             commands::vault_activate,
             commands::support_bundle,
