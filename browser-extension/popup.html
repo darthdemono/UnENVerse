@@ -6,30 +6,71 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <main>
-      <h1>UnENVerse</h1>
-      <p id="site" class="dim"></p>
+    <header>
+      <div class="bar">
+        <button type="button" id="vault-open" class="pill" aria-haspopup="true">
+          <span class="dot"></span><span id="vault-name">Vault</span><span class="chev">▾</span>
+        </button>
+        <button type="button" id="gen-open" class="pill" aria-pressed="false">Generator</button>
+      </div>
+      <input
+        id="search"
+        type="search"
+        placeholder="Search items"
+        aria-label="Search the vault"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </header>
+
+    <main id="home">
       <p id="status" role="status" aria-live="polite"></p>
       <section id="pending" aria-label="What you just typed" hidden></section>
       <section id="confirm" role="alertdialog" aria-label="Confirm" hidden></section>
+      <h2 id="logins-title" hidden>Suggested for this site</h2>
       <section id="logins" aria-label="Logins for this page"></section>
-      <label class="row"
-        >Search the vault <input id="search" type="search" autocomplete="off" spellcheck="false"
-      /></label>
-      <section id="results" aria-label="Search results"></section>
-      <details>
-        <summary>Generate a password</summary>
-        <label>Length <input id="length" type="number" min="8" max="128" value="20" /></label>
-        <label><input id="symbols" type="checkbox" checked /> Symbols</label>
-        <button type="button" id="generate">Generate</button>
-        <output id="generated"></output>
-        <button type="button" id="copy" hidden>Copy</button>
-        <button type="button" id="use" hidden>Fill new-password fields</button>
-      </details>
-      <label class="row"
-        ><input id="watch" type="checkbox" disabled /> Offer to save on this site</label
-      >
+      <h2 id="results-title" hidden>All items</h2>
+      <section id="results" aria-label="Items in the vault"></section>
     </main>
+
+    <main id="vaults" hidden>
+      <h2>Choose a vault</h2>
+      <p id="vault-status" role="status" aria-live="polite"></p>
+      <div id="vault-list"></div>
+      <form id="signin" hidden>
+        <label id="signin-url-row"
+          >Server address
+          <input id="signin-url" type="text" placeholder="https://vault.example.com" />
+        </label>
+        <label
+          >Username <input id="signin-user" type="text" placeholder="empty for the owner"
+        /></label>
+        <label>Password <input id="signin-pass" type="password" autocomplete="off" /></label>
+        <label
+          >2FA code <input id="signin-totp" type="text" inputmode="numeric" placeholder="if set up"
+        /></label>
+        <button type="submit" class="primary wide">Sign in</button>
+      </form>
+      <button type="button" id="signout" class="wide" hidden>Sign out (terminal too)</button>
+      <button type="button" id="vault-back" class="wide">Back</button>
+    </main>
+
+    <main id="gen" hidden>
+      <h2>Generate a password</h2>
+      <output id="generated"></output>
+      <label class="line"
+        >Length <input id="length" type="number" min="8" max="128" value="20"
+      /></label>
+      <label class="line">Symbols <input id="symbols" type="checkbox" checked /></label>
+      <button type="button" id="generate" class="primary wide">Generate</button>
+      <button type="button" id="copy" class="wide" hidden>Copy</button>
+      <button type="button" id="use" class="wide" hidden>Fill new-password fields</button>
+    </main>
+
+    <footer>
+      <span id="site" class="dim"></span>
+      <label class="line">Offer to save here <input id="watch" type="checkbox" disabled /></label>
+    </footer>
     <script src="popup.js"></script>
   </body>
 </html>
