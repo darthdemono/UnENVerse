@@ -3372,7 +3372,15 @@ fn run(cli: &Cli) -> CliResult {
         // desktop answers for it: asking for a password here would read the browser's pipe.
         Commands::Guard {
             cmd: GuardCmd::Host,
-        } => return unv_app::guard_host::run(server.as_deref(), || open_access(&auth)),
+        } => {
+            return unv_app::guard_host::run(server.as_deref(), || {
+                // Read on every request, so a new `unv login` counts without restarting anything.
+                let session = server
+                    .as_deref()
+                    .and_then(|url| session::load(url, cli.as_user.as_deref()));
+                host_access(&auth, session.as_deref())
+            });
+        }
         // Writes files in the home directory only, so no password is asked for.
         Commands::Guard {
             cmd:
@@ -3440,6 +3448,30 @@ fn finish(result: CliResult) {
 }
 
 // ── login / logout ────────────────────────────────────────────────────────────
+
+/// Access for the browser host. Its input is the browser's pipe, so nothing is ever asked for: a
+/// prompt would read protocol bytes as a password and send them to the server as a failed login.
+fn host_access(auth: &AuthOpts<'_>, session: Option<&str>) -> unv_app::error::CliResult<Access> {
+    let given = auth.password.is_some() || (auth.server.is_some() && auth.token.is_some());
+    if !given && session.is_none() {
+        return Err(unv_app::error::CliError::unavailable(match auth.server {
+            Some(s) => format!("Not signed in to {s}. In a terminal: unv login --server {s}"),
+            None => {
+                "The vault is locked. Unlock the desktop app and allow the browser extension".into()
+            }
+        }));
+    }
+    open_access(&AuthOpts {
+        server: auth.server,
+        password: auth.password,
+        user: auth.user,
+        token: auth.token,
+        session_token: session.filter(|_| !given),
+        totp: auth.totp,
+        init: false,
+        bridge: unv_app::access::Bridge::Off,
+    })
+}
 
 fn cmd_login(cli: &Cli, password: Option<&str>) -> CliResult {
     let Some(server) = cli.server.as_deref() else {

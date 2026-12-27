@@ -58,6 +58,42 @@ fn the_host_answers_ping_and_check_in_order_and_exits_when_the_input_closes() {
     assert_eq!(a[1]["clean"], true);
 }
 
+/// With no session and no password the host once prompted, which read the browser's pipe as the
+/// password and sent it to the server.
+#[test]
+fn a_host_with_no_way_in_says_so_without_asking() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let home = std::env::temp_dir().join(format!("unv-host-locked-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_unv"))
+        .args(["--server", "http://127.0.0.1:9", "guard", "host"])
+        .env_clear()
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("XDG_DATA_HOME", &home)
+        .env("XDG_STATE_HOME", &home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = frame(r#"{"op":"search","query":"x"}"#);
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let answer = bodies(&String::from_utf8_lossy(&out.stdout));
+    assert_eq!(answer[0]["error"], "unavailable");
+    assert!(answer[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unv login --server"));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn the_host_never_echoes_the_text_it_was_sent() {
     let v = Vault::new("guard-host-echo");
