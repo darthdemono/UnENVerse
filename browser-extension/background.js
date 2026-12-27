@@ -270,7 +270,7 @@
               username: r.username,
               password: r.password,
               field: r.field,
-              id: choice === 'update' ? p.answer.id : undefined,
+              id: choice === 'update' || choice === 'totp' ? p.answer.id : undefined,
             };
       return ask(message).then(function (answer) {
         if (answer.ok) settle(tab.id);

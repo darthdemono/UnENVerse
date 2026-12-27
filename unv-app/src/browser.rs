@@ -15,7 +15,7 @@
 //! the password and a password change can list the places to update. A page that only looks like a
 //! service (`lastfm-login.com`) is refused outright.
 
-use crate::browser_secret::{asks_for_key, detect, Found};
+use crate::browser_secret::{asks_for_key, detect, Found, SECOND_FACTOR};
 use crate::data::{entries, entries_mut};
 use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
@@ -566,6 +566,12 @@ fn op_submitted(vault: &Value, page: &Page, req: &Value) -> Outcome {
     if secret.is_none() && req.get("secret").and_then(Value::as_bool) == Some(true) {
         return answer(json!({ "ok": true, "action": "none" }));
     }
+    if secret
+        .as_ref()
+        .is_some_and(|s| s.secret_type == SECOND_FACTOR)
+    {
+        return offer_second_factor(vault, &all, page, typed, user);
+    }
     let key = secret.is_some() || wants_key(&field);
     let cued = named(vault, &all, page, &field);
     let own: Vec<&Value> = all
@@ -673,6 +679,60 @@ fn unused_name(all: &[Value], wanted: String) -> String {
         .expect("a finite vault leaves a number free")
 }
 
+/// Offers to attach an authenticator key to this site's own login.
+fn offer_second_factor(
+    vault: &Value,
+    all: &[Value],
+    page: &Page,
+    typed: &str,
+    user: &str,
+) -> Outcome {
+    let login = all
+        .iter()
+        .filter(|e| fillable(e) && offered(vault, e, page))
+        .find(|e| user.is_empty() || username(e).eq_ignore_ascii_case(user));
+    let same_key = |e: &Value| {
+        vault_core::totp::parse_seed(typed)
+            .is_ok_and(|seed| same(text(e, "totp_secret"), &seed.secret))
+    };
+    match login {
+        Some(e) if !same_key(e) => {
+            let mut v = card(e);
+            v["ok"] = json!(true);
+            v["action"] = json!("offer_totp");
+            v["what"] = json!("2FA key");
+            answer(v)
+        }
+        _ => answer(json!({ "ok": true, "action": "none" })),
+    }
+}
+
+/// Stores the key on a login of this site, through the same reader `entry set --totp` uses.
+fn save_second_factor(vault: &mut Value, page: &Page, id: &str, key: &str) -> Outcome {
+    let all = entries(vault);
+    if !by_id(&all, id).is_some_and(|e| fillable(e) && offered(vault, e, page)) {
+        return refuse(
+            "none",
+            "Open this from the site whose login the key belongs to",
+        );
+    }
+    let Some(entry) = entries_mut(vault).iter_mut().find(|e| text(e, "id") == id) else {
+        return refuse("none", "That entry is gone");
+    };
+    let fields = crate::entries::EntryFields {
+        totp: Some(key.to_string()),
+        ..Default::default()
+    };
+    if let Err(e) = fields.apply_totp(entry) {
+        return refuse("invalid", &e.message);
+    }
+    Outcome {
+        reply: json!({ "ok": true, "name": text(entry, "provider") }),
+        changed: true,
+        released: None,
+    }
+}
+
 fn op_save(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
     let password = text(req, "password");
     let user = text(req, "username");
@@ -682,6 +742,10 @@ fn op_save(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
     }
     if lookalike(vault, page).is_some() {
         return refuse("lookalike", "Refusing to save a look-alike page");
+    }
+    let words = cues(req.get("field").unwrap_or(&Value::Null), "near");
+    if detect(password, &words).is_some_and(|s| s.secret_type == SECOND_FACTOR) {
+        return save_second_factor(vault, page, id, password);
     }
     if !id.is_empty() {
         let all = entries(vault);
@@ -1072,6 +1136,26 @@ mod tests {
             ML,
         );
         assert_eq!(code.reply["value"].as_str().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn a_setup_key_is_attached_to_this_sites_login_and_nowhere_else() {
+        let mut v = vault();
+        v["api_keys"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("totp_secret");
+        let key = "JBSWY3DP".repeat(4);
+        let f = json!({ "near": ["Authenticator setup key"] });
+        let req = json!({ "op": "submitted", "password": key, "secret": true, "field": f });
+        assert_eq!(run(&mut v, req.clone(), ML).reply["action"], "offer_totp");
+        let elsewhere = json!({ "op": "save", "id": "fm", "password": key, "field": f });
+        assert_eq!(run(&mut v, elsewhere, ML).reply["error"], "none");
+        let save = json!({ "op": "save", "id": "ml", "password": key, "field": f });
+        assert!(run(&mut v, save, ML).changed);
+        assert_eq!(v["api_keys"][1]["totp_secret"], key);
+        assert_eq!(v["api_keys"][1]["api_key"], pw("ml"));
+        assert_eq!(run(&mut v, req, ML).reply["action"], "none");
     }
 
     #[test]

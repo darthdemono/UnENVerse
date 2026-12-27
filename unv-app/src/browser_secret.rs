@@ -4,6 +4,9 @@
 //! Passwords have their own path in [`crate::browser`]; this covers keys, tokens, webhooks,
 //! calendar feed addresses, database addresses and private keys.
 
+/// The type given to an authenticator key. No entry has it: the key is stored on a login.
+pub const SECOND_FACTOR: &str = "totp";
+
 /// What a value turned out to be.
 pub struct Found {
     pub secret_type: &'static str,
@@ -112,6 +115,24 @@ pub fn detect(value: &str, said: &[String]) -> Option<Found> {
     if value.len() < 8 || value.len() > 16 * 1024 {
         return None;
     }
+    // The key a site shows when two-factor is switched on: it belongs to a login, not on its own.
+    if value.starts_with("otpauth://") {
+        return found(SECOND_FACTOR, "2FA key");
+    }
+    let enrolling = said.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "totp" | "2fa" | "mfa" | "authenticator" | "setupkey" | "twofactor"
+        )
+    });
+    let base32 = value.len() >= 16
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || ('2'..='7').contains(&c));
+    if enrolling && base32 {
+        return found(SECOND_FACTOR, "2FA key");
+    }
     if value.starts_with("-----BEGIN ") && value.contains("PRIVATE KEY-----") {
         return if value.starts_with("-----BEGIN OPENSSH") {
             found("ssh_key", "SSH key")
@@ -170,6 +191,18 @@ mod tests {
         let pem = |k: &str| format!("-----BEGIN {k}PRIVATE KEY-----\nAAAA\n");
         assert_eq!(kind(&pem("OPENSSH "), &[]), Some("SSH key"));
         assert_eq!(kind(&pem(""), &[]), Some("private key"));
+    }
+
+    #[test]
+    fn an_authenticator_key_is_recognised_where_two_factor_is_being_set_up() {
+        let key = "JBSWY3DP".repeat(4);
+        assert_eq!(kind(&key, &["authenticator"]), Some("2FA key"));
+        assert_eq!(
+            kind(&format!("otpauth://totp/x?secret={key}"), &[]),
+            Some("2FA key")
+        );
+        assert_eq!(kind(&key, &[]), None);
+        assert_eq!(kind(&"abcd1890".repeat(4), &["2fa"]), None);
     }
 
     #[test]
