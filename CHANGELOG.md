@@ -7,6 +7,8 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 ### Added
 
 - **The browser extension is a password manager (R37).** The toolbar popup fills, saves and updates logins and generates passwords. Switch it on with **Settings, Allow the browser extension**. Nothing is drawn inside web pages.
+- **Keys and other secrets.** On sites where saving is on, the extension offers to keep API keys, tokens, webhooks, calendar feed addresses, database URLs and private keys that you type or copy, and fills keys back.
+- The browser host can be registered with Brave, and uses your `unv-server` when one is set at install time. The popup says which vault answered.
 - **It knows another service's password.** A field asking for your Last.fm password on another site is offered that entry, after one confirmation that names the site. The entry records who else holds the password, a password change lists those sites, and typing a known password somewhere new offers to record it. Look-alike sites get nothing.
 - The paste guard now also works against a locked-down local vault, through the unlocked desktop.
 

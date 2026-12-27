@@ -116,6 +116,7 @@
             ok: true,
             origin: tab.origin,
             lookalike_of: answer.lookalike_of,
+            vault: answer.vault,
             fields: merged,
           };
         });

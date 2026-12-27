@@ -117,12 +117,22 @@ pub fn dispatch(request: &[u8], vault: &mut Value) -> (Value, bool) {
     (out.reply, out.changed)
 }
 
+/// Says on a page classification which vault answered, for the popup to show.
+fn name_vault(mut reply: Value, server: Option<&str>) -> Value {
+    if reply.get("fields").is_some() {
+        reply["vault"] = json!(server.unwrap_or("this computer"));
+    }
+    reply
+}
+
 /// Runs the host on this process's stdin and stdout until the browser closes the pipe.
 ///
-/// Each request goes to the unlocked desktop when it allows the browser (it is then the only
-/// holder of the key), and otherwise to `open`, which works with a server, a cached session or
-/// `UNV_PASSWORD`. `open` runs again for every request, so a lock is noticed at once.
+/// With a `server` every request goes there. Without one it goes to the unlocked desktop when
+/// that allows the browser (it is then the only holder of the key), and otherwise to `open`,
+/// which works with a cached session or `UNV_PASSWORD`. `open` runs again for every request, so
+/// a lock is noticed at once.
 pub fn run(
+    server: Option<&str>,
     mut open: impl FnMut() -> crate::error::CliResult<crate::access::Access>,
 ) -> crate::error::CliResult {
     let io = |e: std::io::Error| crate::error::CliError::from(e.to_string());
@@ -130,7 +140,13 @@ pub fn run(
     let stdout = std::io::stdout();
     let (mut r, mut w) = (stdin.lock(), stdout.lock());
     while let Some(req) = read_frame(&mut r, MAX_FRAME).map_err(io)? {
-        let reply = match crate::bridge::relay(&req) {
+        // The desktop holds the local vault, which is not the one a server user means.
+        let relayed = if server.is_none() {
+            crate::bridge::relay(&req)
+        } else {
+            None
+        };
+        let reply = match relayed {
             Some(reply) => reply,
             None => match open().and_then(|a| a.load_vault().map(|v| (a, v))) {
                 Ok((access, mut vault)) => {
@@ -139,7 +155,7 @@ pub fn run(
                         Some(Err(e)) => {
                             json!({ "ok": false, "error": "save", "message": e.message })
                         }
-                        _ => reply,
+                        _ => name_vault(reply, server),
                     }
                 }
                 Err(e) => json!({ "ok": false, "error": "unavailable", "message": e.message }),
@@ -163,8 +179,14 @@ fn sh_quote(s: &str) -> String {
 /// The wrapper a browser starts. A browser runs the manifest's `path` with no chosen arguments,
 /// so the wrapper is what says `guard host`. The browser's own arguments (the calling origin) are
 /// dropped on purpose: the allow-list in the manifest already decided who may call.
-pub fn wrapper_script(unv: &str) -> String {
-    format!("#!/bin/sh\nexec {} guard host\n", sh_quote(unv))
+///
+/// A browser does not have the shell's `UNV_SERVER_URL`, so the server is written into the
+/// wrapper. A password or token never is: the host uses the session `unv login` caches.
+pub fn wrapper_script(unv: &str, server: Option<&str>) -> String {
+    let server = server
+        .map(|s| format!(" --server {}", sh_quote(s)))
+        .unwrap_or_default();
+    format!("#!/bin/sh\nexec {}{server} guard host\n", sh_quote(unv))
 }
 
 /// Where a browser looks for host manifests, relative to the home directory, on `os`
@@ -211,7 +233,11 @@ pub fn host_manifest(
 }
 
 /// `unv guard install-host`: writes the wrapper and the manifest where the browser looks.
-pub fn install(browser: &str, extension_id: Option<&str>) -> crate::error::CliResult {
+pub fn install(
+    browser: &str,
+    extension_id: Option<&str>,
+    server: Option<&str>,
+) -> crate::error::CliResult {
     use crate::error::CliError;
     let os = std::env::consts::OS;
     let rel = manifest_dir(browser, os).ok_or_else(|| {
@@ -245,7 +271,7 @@ pub fn install(browser: &str, extension_id: Option<&str>) -> crate::error::CliRe
         return Ok(());
     }
     std::fs::create_dir_all(&data).map_err(|e| CliError::from(e.to_string()))?;
-    std::fs::write(&wrapper, wrapper_script(&unv.display().to_string()))
+    std::fs::write(&wrapper, wrapper_script(&unv.display().to_string(), server))
         .map_err(|e| CliError::from(format!("Cannot write {}: {e}", wrapper.display())))?;
     #[cfg(unix)]
     {
@@ -399,11 +425,11 @@ mod tests {
     #[test]
     fn the_wrapper_names_guard_host_and_quotes_the_path() {
         assert_eq!(
-            wrapper_script("/opt/my tools/unv"),
+            wrapper_script("/opt/my tools/unv", None),
             "#!/bin/sh\nexec '/opt/my tools/unv' guard host\n"
         );
         assert_eq!(
-            wrapper_script("/it's/unv"),
+            wrapper_script("/it's/unv", None),
             "#!/bin/sh\nexec '/it'\\''s/unv' guard host\n"
         );
     }
@@ -424,6 +450,17 @@ mod tests {
             .starts_with("Library"));
         assert!(manifest_dir("chrome", "windows").is_none());
         assert!(manifest_dir("opera", "linux").is_none());
+    }
+
+    #[test]
+    fn a_server_is_written_into_the_wrapper_and_named_in_answers() {
+        let script = wrapper_script("/bin/unv", Some("http://localhost:8743"));
+        assert!(script.contains("--server 'http://localhost:8743' guard host"));
+        let page = name_vault(json!({ "ok": true, "fields": [] }), None);
+        assert_eq!(page["vault"], "this computer");
+        assert!(name_vault(json!({ "ok": true }), None)
+            .get("vault")
+            .is_none());
     }
 
     #[test]

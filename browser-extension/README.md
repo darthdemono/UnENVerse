@@ -24,7 +24,7 @@ Only the value you fill into it. Nothing of the extension is drawn inside a page
 ## Install
 
 1. In the desktop app: **Settings, Allow the browser extension**. Without a desktop, `unv login` to a server, or `UNV_PASSWORD`, works too.
-2. `unv guard install-host --browser firefox` (or `chrome`, `chromium` or `brave` with `--extension-id <id>`).
+2. `unv guard install-host --browser firefox   # with --server URL (or UNV_SERVER_URL) the host uses that server` (or `chrome`, `chromium` or `brave` with `--extension-id <id>`).
 3. Load `browser-extension/` as an unpacked extension and restart the browser.
 
 Only `password` entries are offered to the browser. An entry with `browser_fill: false` is never offered.

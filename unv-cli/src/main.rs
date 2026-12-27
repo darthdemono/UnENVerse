@@ -3372,7 +3372,21 @@ fn run(cli: &Cli) -> CliResult {
         // desktop answers for it: asking for a password here would read the browser's pipe.
         Commands::Guard {
             cmd: GuardCmd::Host,
-        } => return unv_app::guard_host::run(|| open_access(&auth)),
+        } => return unv_app::guard_host::run(server.as_deref(), || open_access(&auth)),
+        // Writes files in the home directory only, so no password is asked for.
+        Commands::Guard {
+            cmd:
+                GuardCmd::InstallHost {
+                    browser,
+                    extension_id,
+                },
+        } => {
+            return unv_app::guard_host::install(
+                browser,
+                extension_id.as_deref(),
+                server.as_deref(),
+            )
+        }
         _ => {}
     }
 
@@ -4941,11 +4955,9 @@ fn dispatch(cli: &Cli, a: &Access) -> CliResult {
         }
         Commands::Guard { cmd } => match cmd {
             GuardCmd::Check => unv_app::guard_cmd::check(a),
-            GuardCmd::Host => unreachable!("handled before the vault is opened"),
-            GuardCmd::InstallHost {
-                browser,
-                extension_id,
-            } => unv_app::guard_host::install(browser, extension_id.as_deref()),
+            GuardCmd::Host | GuardCmd::InstallHost { .. } => {
+                unreachable!("handled before the vault is opened")
+            }
         },
         Commands::Scan {
             severity,

@@ -42,7 +42,7 @@
       var why = (answer && answer.message) || 'No answer';
       if (answer && (answer.error === 'offline' || answer.error === 'unavailable'))
         why +=
-          '. Unlock the desktop app and switch on Settings, Allow the browser extension, or run unv login.';
+          '. Run unv login in a terminal, or unlock the desktop app and allow the browser extension.';
       status(why);
       return true;
     }
@@ -255,7 +255,7 @@
       .then(function (page) {
         if (failed(page)) return;
         origin = page.origin;
-        $('site').textContent = page.origin;
+        $('site').textContent = page.origin + (page.vault ? ' · vault: ' + page.vault : '');
         logins(page);
         return send('watch').then(function (w) {
           $('watch').checked = !!(w && w.on);
