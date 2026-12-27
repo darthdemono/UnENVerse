@@ -228,7 +228,7 @@ fn sign_in(
 
 /// The popup's vault picker: `vault`, `vault_use` and `vault_signout`. `None` for any other op.
 fn vault_op(msg: &Value, fallback: Option<&str>) -> Option<Value> {
-    let field = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("");
+    let field = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or_default();
     let refuse =
         |code: &str, message: &str| json!({ "ok": false, "error": code, "message": message });
     let current = chosen_server(fallback);
