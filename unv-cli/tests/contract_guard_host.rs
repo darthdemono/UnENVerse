@@ -85,7 +85,8 @@ fn a_host_with_no_way_in_says_so_without_asking() {
         .write_all(request.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
-    let answer = bodies(&String::from_utf8_lossy(&out.stdout));
+    // The reply is longer than a text frame can carry, so the length is skipped as bytes.
+    let answer: Vec<Value> = vec![serde_json::from_slice(&out.stdout[4..]).expect("a JSON body")];
     assert_eq!(answer[0]["error"], "unavailable");
     assert!(answer[0]["message"]
         .as_str()
