@@ -2666,10 +2666,10 @@ enum GuardCmd {
     Host,
     /// Register the native messaging host with a browser so its paste guard extension can reach this vault
     InstallHost {
-        /// chrome, chromium or firefox.
-        #[arg(long, value_parser = ["chrome", "chromium", "firefox"])]
+        /// chrome, chromium, brave or firefox.
+        #[arg(long, value_parser = ["chrome", "chromium", "brave", "firefox"])]
         browser: String,
-        /// The extension id shown on chrome://extensions (Chrome and Chromium only).
+        /// The extension id shown on chrome://extensions (Chrome, Chromium and Brave only).
         #[arg(long)]
         extension_id: Option<String>,
     },

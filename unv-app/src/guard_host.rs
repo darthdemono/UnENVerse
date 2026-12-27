@@ -173,9 +173,13 @@ pub fn manifest_dir(browser: &str, os: &str) -> Option<std::path::PathBuf> {
     let rel = match (os, browser) {
         ("linux", "chrome") => ".config/google-chrome/NativeMessagingHosts",
         ("linux", "chromium") => ".config/chromium/NativeMessagingHosts",
+        ("linux", "brave") => ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
         ("linux", "firefox") => ".mozilla/native-messaging-hosts",
         ("macos", "chrome") => "Library/Application Support/Google/Chrome/NativeMessagingHosts",
         ("macos", "chromium") => "Library/Application Support/Chromium/NativeMessagingHosts",
+        ("macos", "brave") => {
+            "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts"
+        }
         ("macos", "firefox") => "Library/Application Support/Mozilla/NativeMessagingHosts",
         _ => return None,
     };
@@ -200,7 +204,7 @@ pub fn host_manifest(
     } else {
         let id = extension_id
             .filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_lowercase()))
-            .ok_or("Chrome and Chromium need --extension-id: the 32 lowercase letters shown on chrome://extensions")?;
+            .ok_or("Chrome, Chromium and Brave need --extension-id: the 32 lowercase letters shown on chrome://extensions")?;
         m["allowed_origins"] = json!([format!("chrome-extension://{id}/")]);
     }
     Ok(m)
@@ -409,6 +413,12 @@ mod tests {
         assert!(manifest_dir("firefox", "linux")
             .unwrap()
             .starts_with(".mozilla"));
+        for os in ["linux", "macos"] {
+            assert!(manifest_dir("brave", os)
+                .unwrap()
+                .to_string_lossy()
+                .contains("BraveSoftware"));
+        }
         assert!(manifest_dir("chrome", "macos")
             .unwrap()
             .starts_with("Library"));
