@@ -6,6 +6,7 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 
 ### Added
 
+- The popup marks reused and short passwords in search results.
 - `unv import-vault proton` reads the ZIP that Proton Pass exports.
 - **The browser extension is a password manager (R37).** The toolbar popup fills, saves and updates logins and generates passwords. Switch it on with **Settings, Allow the browser extension**. Nothing is drawn inside web pages.
 - **Keys and other secrets.** On sites where saving is on, the extension offers to keep API keys, tokens, webhooks, calendar feed addresses, database URLs and private keys that you type or copy, and fills keys back.

@@ -12,6 +12,7 @@
 - [CLI guide](cli.md)
 - [The scripting contract](contract.md)
 - [Paste guard](paste-guard.md)
+- [Browser extension](browser-extension.md)
 - [Keeping secrets away from an agent](agent-safety.md)
 - [Password recipes](password-recipes.md)
 - [Sites and login plans](sites-and-login-plans.md)

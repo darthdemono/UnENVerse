@@ -860,6 +860,22 @@ const MAX_RESULTS: usize = 20;
 
 /// Entries whose name, username, type or site contains every word typed. Names only; the ones for
 /// this site come first.
+/// What is wrong with a stored password, in words for the popup. Never says which other entry.
+fn health(all: &[Value], entry: &Value) -> Option<String> {
+    let password = text(entry, "api_key");
+    if text(entry, "secretType") != "password" {
+        return None;
+    }
+    let reused = all
+        .iter()
+        .filter(|o| text(o, "id") != text(entry, "id") && same(text(o, "api_key"), password))
+        .count();
+    if reused > 0 {
+        return Some(format!("Same password as {reused} other"));
+    }
+    (password.chars().count() < 10).then(|| "Short password".to_string())
+}
+
 fn op_search(vault: &Value, req: &Value) -> Outcome {
     let query = text(req, "query").to_lowercase();
     let page = page(req);
@@ -893,6 +909,7 @@ fn op_search(vault: &Value, req: &Value) -> Outcome {
         .map(|(here, e)| {
             let mut v = card(e);
             v["here"] = json!(here);
+            v["warning"] = json!(health(&all, e));
             v["type"] = json!(text(e, "secretType"));
             v["has_totp"] = json!(totp_seed(&all, e).is_some());
             v
@@ -1156,6 +1173,20 @@ mod tests {
         assert_eq!(v["api_keys"][1]["totp_secret"], key);
         assert_eq!(v["api_keys"][1]["api_key"], pw("ml"));
         assert_eq!(run(&mut v, req, ML).reply["action"], "none");
+    }
+
+    #[test]
+    fn a_reused_or_short_password_is_flagged_in_search() {
+        let mut v = vault();
+        let same_as_ml = v["api_keys"][1]["api_key"].clone();
+        v["api_keys"][0]["api_key"] = same_as_ml;
+        v["api_keys"][3]["api_key"] = json!("ab".repeat(3));
+        let warned = |v: &mut Value, q: &str| {
+            run(v, json!({ "op": "search", "query": q }), ML).reply["entries"][0]["warning"].clone()
+        };
+        assert_eq!(warned(&mut v, "last"), "Same password as 1 other");
+        assert_eq!(warned(&mut v, "paypal"), "Short password");
+        assert_eq!(warned(&mut v, "simkl"), Value::Null);
     }
 
     #[test]

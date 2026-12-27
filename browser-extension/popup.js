@@ -222,6 +222,7 @@
       var box = el('div', '', 'card');
       box.append(el('strong', account.name));
       box.append(el('div', account.username || account.type, 'dim'));
+      if (account.warning) box.append(el('div', account.warning, 'note'));
       var wants = [['Copy secret', 'password']];
       if (account.username) wants.unshift(['Copy name', 'username']);
       if (account.has_totp) wants.push(['Copy code', 'otp']);
