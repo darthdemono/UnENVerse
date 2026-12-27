@@ -1,0 +1,43 @@
+name: Extension
+
+# The browser extension in a real Chromium against the real `unv` host. Only on pull requests
+# that touch either side of that wire.
+
+on:
+  pull_request:
+    paths:
+      - "browser-extension/**"
+      - "unv-app/src/browser*.rs"
+      - "unv-app/src/guard_host.rs"
+      - "ui-lab/extension.e2e.mjs"
+      - ".github/workflows/extension.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension:
+    name: Extension (Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: extension
+          components: ""
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: cargo build --locked -p unv-cli
+      - name: Fill, borrow and save in a real browser
+        run: node ui-lab/extension.e2e.mjs
