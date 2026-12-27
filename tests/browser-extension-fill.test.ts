@@ -184,7 +184,7 @@ describe('popup', () => {
     });
     await globals.UnvPopup.start(document);
     await tick();
-    expect(document.getElementById('logins')!.textContent).toContain("Another service's password");
+    expect(document.getElementById('logins')!.textContent).toContain("Another service's: Last.fm");
     (document.querySelector('#logins button') as HTMLButtonElement).click();
     await tick();
     expect(sent.filter((m) => m.confirmed === true)).toHaveLength(0);
