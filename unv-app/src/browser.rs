@@ -506,6 +506,9 @@ fn op_fill(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
     let value = match want {
         "password" => text(entry, "api_key").to_string(),
         "username" => username(entry).to_string(),
+        // The box asks for an email address, and the account may sign in under another name.
+        "email" if !text(entry, "email").is_empty() => text(entry, "email").to_string(),
+        "email" => username(entry).to_string(),
         // A second factor is never lent to another site.
         "otp" if c.kind == "own" => {
             let Some(seed) = totp_seed(&all, entry) else {
@@ -574,7 +577,12 @@ fn op_submitted(vault: &Value, page: &Page, req: &Value) -> Outcome {
                 s.secret_type == "api_key" || text(e, "secretType") == s.secret_type
             })
         })
-        .filter(|e| user.is_empty() || username(e).eq_ignore_ascii_case(user))
+        .filter(|e| {
+            user.is_empty()
+                || ["username", "email", "account_name"]
+                    .iter()
+                    .any(|k| text(e, k).eq_ignore_ascii_case(user))
+        })
         .collect();
     let matches: Vec<&Value> = all
         .iter()
@@ -921,6 +929,25 @@ mod tests {
         let mut v = vault();
         let f = json!({ "fid": 1, "near": ["Password"], "context": ["Sign in with Last.fm"], "hint": "p" });
         assert_eq!(classified(&mut v, ML, f)["kind"], "own");
+    }
+
+    #[test]
+    fn an_email_box_gets_the_email_and_either_name_recognises_the_account() {
+        let mut v = vault();
+        v["api_keys"][1]["email"] = json!("joy@mail.example");
+        let got = run(
+            &mut v,
+            json!({ "op": "fill", "id": "ml", "want": "email", "field": field("Email", "e") }),
+            ML,
+        );
+        assert_eq!(got.reply["value"], "joy@mail.example");
+        let same = run(
+            &mut v,
+            json!({ "op": "submitted", "username": "joy@mail.example", "password": pw("ml"),
+                "field": field("Password", "p") }),
+            ML,
+        );
+        assert_eq!(same.reply["action"], "none");
     }
 
     #[test]

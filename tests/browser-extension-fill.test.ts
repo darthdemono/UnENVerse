@@ -103,6 +103,24 @@ describe('capture', () => {
   });
 });
 
+describe('email and split code boxes', () => {
+  it('marks an email box and treats six one-character boxes as one code', () => {
+    const box = '<input type="text" maxlength="1" />';
+    document.body.innerHTML = `<label for="e">Email</label><input id="e" type="email" />
+      <div>${box.repeat(6)}</div>`;
+    const found = globals.UnvPage.scan(document) as {
+      type: string;
+      fid: number;
+      email?: boolean;
+    }[];
+    expect(found.map((f) => f.type)).toEqual(['otp', 'username']);
+    expect(found[1].email).toBe(true);
+    expect(globals.UnvPage.fill(found[0].fid, '123456', location.origin)).toBe(true);
+    const boxes = [...document.querySelectorAll<HTMLInputElement>('[maxlength="1"]')];
+    expect(boxes.map((b) => b.value).join('')).toBe('123456');
+  });
+});
+
 describe('keys and other secrets', () => {
   const key = 'a1b2c3d4'.repeat(4);
   const PAGE = `
