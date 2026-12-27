@@ -7,6 +7,7 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 ### Added
 
 - `unv import-vault proton` keeps cards, identities, SSH keys and Wi-Fi items.
+- The browser extension can choose a vault and sign in to a server from its popup, and has a new layout with an item list.
 
 ### Internal
 
