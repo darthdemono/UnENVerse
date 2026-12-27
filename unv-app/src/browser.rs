@@ -785,15 +785,107 @@ fn op_generate(req: &Value) -> Outcome {
     }
 }
 
+/// May this entry be listed and copied from the popup: anything with a value of its own, unless
+/// the person kept it out of the browser.
+fn listed(entry: &Value) -> bool {
+    entry.get("browser_fill").and_then(Value::as_bool) != Some(false)
+        && !text(entry, "api_key").is_empty()
+}
+
+const MAX_RESULTS: usize = 20;
+
+/// Entries whose name, username, type or site contains every word typed. Names only; the ones for
+/// this site come first.
+fn op_search(vault: &Value, req: &Value) -> Outcome {
+    let query = text(req, "query").to_lowercase();
+    let page = page(req);
+    let all = entries(vault);
+    let mut hits: Vec<(bool, &Value)> = all
+        .iter()
+        .filter(|e| listed(e))
+        .filter(|e| {
+            let sites: Vec<String> = sites::entry_sites(e)
+                .into_iter()
+                .map(|s| s.site.host)
+                .collect();
+            let about = format!(
+                "{} {} {} {}",
+                text(e, "provider"),
+                username(e),
+                text(e, "secretType"),
+                sites.join(" ")
+            )
+            .to_lowercase();
+            query.split_whitespace().all(|word| about.contains(word))
+        })
+        .map(|e| (page.as_ref().is_some_and(|p| offered(vault, e, p)), e))
+        // With nothing typed, only what belongs to this site is shown.
+        .filter(|(here, _)| *here || !query.trim().is_empty())
+        .collect();
+    hits.sort_by_key(|(here, e)| (!here, text(e, "provider").to_lowercase()));
+    let cards: Vec<Value> = hits
+        .into_iter()
+        .take(MAX_RESULTS)
+        .map(|(here, e)| {
+            let mut v = card(e);
+            v["here"] = json!(here);
+            v["type"] = json!(text(e, "secretType"));
+            v["has_totp"] = json!(totp_seed(&all, e).is_some());
+            v
+        })
+        .collect();
+    answer(json!({ "ok": true, "entries": cards }))
+}
+
+/// The value the person asked to copy. The host puts it on the clipboard and drops it from the
+/// answer.
+fn op_copy(vault: &Value, req: &Value) -> Outcome {
+    let all = entries(vault);
+    let Some(entry) = by_id(&all, text(req, "id")).filter(|e| listed(e)) else {
+        return refuse("none", "Nothing to copy");
+    };
+    let value = match text(req, "want") {
+        "password" => text(entry, "api_key").to_string(),
+        "username" => username(entry).to_string(),
+        "otp" => match totp_seed(&all, entry).map(|seed| crate::totp_cmd::live_of(&seed)) {
+            Some(Ok(code)) => code,
+            Some(Err(e)) => return refuse("invalid", &e),
+            None => String::new(),
+        },
+        _ => String::new(),
+    };
+    if value.is_empty() {
+        return refuse("none", "Nothing to copy");
+    }
+    Outcome {
+        released: Some(value.clone()),
+        reply: json!({ "ok": true, "value": value }),
+        changed: false,
+    }
+}
+
 /// The ops this module answers; the host sends the rest to the paste guard.
-pub const OPS: [&str; 6] = ["classify", "fill", "submitted", "save", "share", "generate"];
+pub const OPS: [&str; 8] = [
+    "classify",
+    "fill",
+    "submitted",
+    "save",
+    "share",
+    "generate",
+    "search",
+    "copy",
+];
 
 /// Answers one request against `vault`. When `changed` is set the caller saves the vault before
 /// sending the reply.
 pub fn handle(vault: &mut Value, req: &Value) -> Outcome {
     let op = text(req, "op");
-    if op == "generate" {
-        return op_generate(req);
+    // These do not depend on a page: the popup opens on any tab.
+    match op {
+        "generate" => return op_generate(req),
+        "search" => return op_search(vault, req),
+        "copy" => return op_copy(vault, req),
+        _ => {}
     }
     let Some(page) = page(req) else {
         return refuse("invalid", "Not a web page");
@@ -948,6 +1040,38 @@ mod tests {
             ML,
         );
         assert_eq!(same.reply["action"], "none");
+    }
+
+    #[test]
+    fn search_lists_names_only_and_puts_this_site_first() {
+        let mut v = vault();
+        let found = run(&mut v, json!({ "op": "search", "query": "" }), ML).reply;
+        assert_eq!(found["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(found["entries"][0]["id"], "ml");
+        let typed = run(&mut v, json!({ "op": "search", "query": "last joy" }), ML).reply;
+        assert_eq!(typed["entries"][0]["id"], "fm");
+        assert!(!typed.to_string().contains(&pw("fm")));
+        v["api_keys"][0]["browser_fill"] = json!(false);
+        let hidden = run(&mut v, json!({ "op": "search", "query": "last" }), ML).reply;
+        assert!(hidden["entries"].as_array().unwrap().is_empty());
+        let refused = run(
+            &mut v,
+            json!({ "op": "copy", "id": "fm", "want": "password" }),
+            ML,
+        );
+        assert_eq!(refused.reply["error"], "none");
+        let copied = run(
+            &mut v,
+            json!({ "op": "copy", "id": "key", "want": "password" }),
+            ML,
+        );
+        assert_eq!(copied.released, Some(pw("key")));
+        let code = run(
+            &mut v,
+            json!({ "op": "copy", "id": "ml", "want": "otp" }),
+            ML,
+        );
+        assert_eq!(code.reply["value"].as_str().unwrap().len(), 6);
     }
 
     #[test]

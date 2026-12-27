@@ -139,9 +139,19 @@
     return KEY_WORDS.test(words) && !/csrf|captcha/i.test(words) && !isOtp(el);
   }
 
+  /** Every input, including those inside open shadow roots, in document order. */
+  function boxesIn(root_) {
+    var out = [];
+    Array.prototype.forEach.call(root_.querySelectorAll('*'), function (el) {
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') out.push(el);
+      if (el.shadowRoot) out = out.concat(boxesIn(el.shadowRoot));
+    });
+    return out;
+  }
+
   function scan(doc) {
     doc = doc || document;
-    var boxes = Array.prototype.filter.call(doc.querySelectorAll('input,textarea'), visible);
+    var boxes = boxesIn(doc).filter(visible);
     var secrets = boxes.filter(isSecret);
     var inputs = boxes.filter(function (el) {
       return el.tagName === 'INPUT' && secrets.indexOf(el) < 0;

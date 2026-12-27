@@ -151,6 +151,44 @@ fn run(program: &str, args: &[&str], capture: bool) -> Option<Vec<u8>> {
     }
 }
 
+/// Puts `text` on the system clipboard, handing it over on standard input so it never appears in
+/// a process list. `false` when no tool could do it.
+pub fn put(text: &str) -> bool {
+    use std::io::Write;
+    let tools: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
+        &[("pbcopy", &[])]
+    } else if cfg!(windows) {
+        &[("clip", &[])]
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        &[
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard", "-i"]),
+        ]
+    } else {
+        &[
+            ("xclip", &["-selection", "clipboard", "-i"]),
+            ("xsel", &["--clipboard", "--input"]),
+        ]
+    };
+    tools.iter().any(|(program, args)| {
+        let spawned = Command::new(program)
+            .args(*args)
+            .stdin(Stdio::piped())
+            // xclip and wl-copy leave an owner behind that would hold an inherited pipe open.
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = spawned else {
+            return false;
+        };
+        let written = child
+            .stdin
+            .take()
+            .is_some_and(|mut pipe| pipe.write_all(text.as_bytes()).is_ok());
+        written && child.wait().is_ok_and(|status| status.success())
+    })
+}
+
 /// The platform's clipboard, through its command-line tools.
 pub struct SystemBoard;
 

@@ -7,16 +7,40 @@
 (function (root) {
   'use strict';
 
+  /**
+   * Which of the filled password boxes holds the password that now counts. On a change form that
+   * is the one typed twice, never the old one standing first.
+   */
+  function chosen(page, fields) {
+    var named = fields.filter(function (f) {
+      return page.element(f.fid).autocomplete === 'new-password';
+    });
+    if (named.length) return named[0];
+    var twice = fields.filter(function (f, i) {
+      return fields.some(function (o, j) {
+        return j !== i && page.element(o.fid).value === page.element(f.fid).value;
+      });
+    });
+    if (twice.length) return twice[0];
+    return fields.length > 2 ? fields[1] : fields[0];
+  }
+
   function collect(doc) {
     var page = root.UnvPage;
-    var fields = page.scan(doc).filter(function (f) {
+    var all = page.scan(doc);
+    var fields = all.filter(function (f) {
       return f.type === 'password' && page.element(f.fid).value;
     });
-    if (!fields.length) return null;
-    var field =
-      fields.filter(function (f) {
-        return f.new;
-      })[0] || fields[0];
+    if (!fields.length) {
+      // The first step of a two-step login: remember the name for the password that follows.
+      var first = all.filter(function (f) {
+        return f.type === 'username' && page.element(f.fid).value;
+      })[0];
+      return first
+        ? { type: 'unv-username', username: page.element(first.fid).value, password: '' }
+        : null;
+    }
+    var field = chosen(page, fields);
     return {
       type: 'unv-capture',
       username: field.user ? page.element(field.user).value : '',
@@ -71,8 +95,9 @@
   function install(doc, send, hooks) {
     var sent = new Set();
     function deliver(message) {
-      if (!message || sent.has(message.password)) return;
-      sent.add(message.password);
+      var key = message && JSON.stringify([message.username, message.password]);
+      if (!message || sent.has(key)) return;
+      sent.add(key);
       send(message);
     }
     function copied(value, el) {
@@ -84,9 +109,11 @@
     function onGesture(e) {
       // Only the person's own gesture: a script calling click() or requestSubmit() is not one.
       if (!trusted(e)) return;
-      var t = e.target;
+      // Inside a shadow root the event is retargeted to its host.
+      var t = e.composedPath()[0];
       if (e.type === 'keydown' && (e.key !== 'Enter' || !t.matches('input'))) return;
-      if (e.type === 'click' && !t.closest('button,[type=submit],[role=button]')) return;
+      if (e.type === 'click' && !t.closest('button,[type=submit],[type=button],[role=button]'))
+        return;
       if (e.type === 'click') {
         var button = t.closest('button,[role=button]');
         var label = button && button.textContent + ' ' + (button.getAttribute('aria-label') || '');

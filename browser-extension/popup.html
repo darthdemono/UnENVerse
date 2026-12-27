@@ -13,6 +13,10 @@
       <section id="pending" aria-label="What you just typed" hidden></section>
       <section id="confirm" role="alertdialog" aria-label="Confirm" hidden></section>
       <section id="logins" aria-label="Logins for this page"></section>
+      <label class="row"
+        >Search the vault <input id="search" type="search" autocomplete="off" spellcheck="false"
+      /></label>
+      <section id="results" aria-label="Search results"></section>
       <details>
         <summary>Generate a password</summary>
         <label>Length <input id="length" type="number" min="8" max="128" value="20" /></label>
@@ -22,7 +26,9 @@
         <button type="button" id="copy" hidden>Copy</button>
         <button type="button" id="use" hidden>Fill new-password fields</button>
       </details>
-      <label class="row"><input id="watch" type="checkbox" /> Offer to save on this site</label>
+      <label class="row"
+        ><input id="watch" type="checkbox" disabled /> Offer to save on this site</label
+      >
     </main>
     <script src="popup.js"></script>
   </body>

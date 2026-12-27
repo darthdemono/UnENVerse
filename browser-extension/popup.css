@@ -56,7 +56,8 @@ h1 {
   margin-bottom: 8px;
 }
 button,
-input[type="number"] {
+input[type="number"],
+input[type="search"] {
   font: inherit;
   color: inherit;
   background: var(--surface);
@@ -79,6 +80,11 @@ output {
   font-family: monospace;
   overflow-wrap: anywhere;
   margin: 6px 0;
+}
+input[type="search"] {
+  width: 100%;
+  box-sizing: border-box;
+  margin-right: 0;
 }
 details,
 .row {

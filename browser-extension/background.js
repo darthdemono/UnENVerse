@@ -67,6 +67,8 @@
   var scans = new Map();
   /** Per tab: what was typed and is waiting for a yes, oldest first. Memory only. */
   var drafts = new Map();
+  /** Per tab: the name entered on the first step of a two-step login. */
+  var names = new Map();
 
   function originOf(url) {
     var u = new URL(url);
@@ -206,13 +208,19 @@
     if (!list.length) drop(tabId);
   }
 
+  /** The name from the step before, when this step has none of its own. */
+  function earlier(tabId, origin) {
+    var seen = names.get(tabId);
+    return seen && seen.origin === origin && Date.now() - seen.at <= KEEP_MS ? seen.username : '';
+  }
+
   function capture(message, sender) {
     var origin = originOf(sender.url);
     if (!origin) return Promise.resolve();
     var request = {
       op: 'submitted',
       origin: origin,
-      username: String(message.username || ''),
+      username: String(message.username || '') || earlier(sender.tab.id, origin),
       password: String(message.password || ''),
       new: message.new === true,
       secret: message.secret === true,
@@ -340,6 +348,18 @@
     fillNew: function (m) {
       return fillNew(m.value);
     },
+    search: function (m) {
+      return activeTab()
+        .catch(function () {
+          return { origin: undefined };
+        })
+        .then(function (tab) {
+          return ask({ op: 'search', origin: tab.origin, query: m.query });
+        });
+    },
+    copy: function (m) {
+      return ask({ op: 'copy', id: m.id, want: m.want });
+    },
     generate: function (m) {
       return ask({ op: 'generate', length: m.length, symbols: m.symbols });
     },
@@ -375,6 +395,14 @@
 
   api.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     if (sender.id !== api.runtime.id || !message) return false;
+    if (message.type === 'unv-username') {
+      var from = sender.tab && sender.frameId === 0 && originOf(sender.url);
+      if (from) {
+        var username = String(message.username || '');
+        names.set(sender.tab.id, { origin: from, username: username, at: Date.now() });
+      }
+      return false;
+    }
     if (message.type === 'unv-capture') {
       // Top frame of a tab only: an embedded frame is not the site in the address bar.
       if (sender.tab && sender.frameId === 0) capture(message, sender);
@@ -390,7 +418,12 @@
     return true;
   });
 
-  if (api.tabs && api.tabs.onRemoved) api.tabs.onRemoved.addListener(drop);
+  if (api.tabs && api.tabs.onRemoved) {
+    api.tabs.onRemoved.addListener(function (tabId) {
+      names.delete(tabId);
+      drop(tabId);
+    });
+  }
   if (api.commands) {
     api.commands.onCommand.addListener(function (name) {
       if (name === 'fill-login') shortcut().catch(function () {});

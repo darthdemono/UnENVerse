@@ -209,6 +209,49 @@
       box.append(box2);
     }
 
+    function copy(account, want) {
+      return send('copy', { id: account.id, want: want }).then(function (a) {
+        if (!failed(a)) status('Copied. The clipboard clears in ' + a.clears_in + ' seconds.');
+      });
+    }
+
+    function result(account) {
+      var box = el('div', '', 'card');
+      box.append(el('strong', account.name));
+      box.append(el('div', account.username || account.type, 'dim'));
+      var wants = [['Copy secret', 'password']];
+      if (account.username) wants.unshift(['Copy name', 'username']);
+      if (account.has_totp) wants.push(['Copy code', 'otp']);
+      wants.forEach(function (w) {
+        box.append(
+          button(w[0], function () {
+            copy(account, w[1]);
+          }),
+        );
+      });
+      return box;
+    }
+
+    var asked = 0;
+    $('search').addEventListener('input', function () {
+      var mine = ++asked;
+      var query = $('search').value;
+      var list = $('results');
+      if (!query.trim()) {
+        list.textContent = '';
+        return;
+      }
+      send('search', { query: query }).then(function (a) {
+        // A slower, older answer must not replace a newer one.
+        if (mine !== asked || failed(a)) return;
+        list.textContent = '';
+        a.entries.forEach(function (account) {
+          list.append(result(account));
+        });
+        status(a.entries.length ? '' : 'Nothing found');
+      });
+    });
+
     $('generate').addEventListener('click', function () {
       send('generate', { length: Number($('length').value), symbols: $('symbols').checked }).then(
         function (a) {
@@ -255,6 +298,8 @@
       .then(function (page) {
         if (failed(page)) return;
         origin = page.origin;
+        // The permission prompt names this origin, so it cannot be asked for before it is known.
+        $('watch').disabled = false;
         $('site').textContent = page.origin + (page.vault ? ' · vault: ' + page.vault : '');
         logins(page);
         return send('watch').then(function (w) {
