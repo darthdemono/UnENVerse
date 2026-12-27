@@ -570,9 +570,9 @@ fn op_submitted(vault: &Value, page: &Page, req: &Value) -> Outcome {
         .filter(|e| usable(e, key) && offered(vault, e, page))
         // A new database address does not replace an API key.
         .filter(|e| {
-            secret
-                .as_ref()
-                .is_none_or(|s| s.secret_type == "api_key" || text(e, "secretType") == s.secret_type)
+            secret.as_ref().is_none_or(|s| {
+                s.secret_type == "api_key" || text(e, "secretType") == s.secret_type
+            })
         })
         .filter(|e| user.is_empty() || username(e).eq_ignore_ascii_case(user))
         .collect();
