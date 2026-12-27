@@ -165,6 +165,10 @@
           ' password on ' +
           card.origin +
           '. Remember that it holds it?',
+        mismatch:
+          'What you typed differs from your stored ' +
+          card.name +
+          ' password. If it changed, update it on its own site or in the app.',
         reuse_warning:
           'This new password is already your ' + card.name + ' password. Choose a different one.',
         danger:
@@ -183,6 +187,7 @@
           ['Remember', 'share'],
           ['Save as separate', 'save'],
         ],
+        mismatch: [],
         reuse_warning: [],
         danger: [],
       }[card.action];
