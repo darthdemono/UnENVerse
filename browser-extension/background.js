@@ -66,7 +66,7 @@
   /** Per tab: the last scan (descriptions, never values). */
   var scans = new Map();
   /** Per tab: a typed password waiting for a yes. Memory only. */
-  var pending = new Map();
+  var drafts = new Map();
 
   function originOf(url) {
     var u = new URL(url);
@@ -183,12 +183,12 @@
   }
 
   function drop(tabId) {
-    pending.delete(tabId);
+    drafts.delete(tabId);
     badge(tabId, '');
   }
 
   function waiting(tabId) {
-    var p = pending.get(tabId);
+    var p = drafts.get(tabId);
     if (p && Date.now() - p.at > KEEP_MS) {
       drop(tabId);
       return null;
@@ -210,7 +210,7 @@
     return ask(request).then(function (answer) {
       if (!answer.ok || answer.action === 'none') return;
       var tabId = sender.tab.id;
-      pending.set(tabId, { request: request, answer: answer, at: Date.now() });
+      drafts.set(tabId, { request: request, answer: answer, at: Date.now() });
       badge(tabId, answer.action === 'danger' ? '!!' : '!');
       setTimeout(function () {
         waiting(tabId);

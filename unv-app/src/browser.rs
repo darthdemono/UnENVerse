@@ -584,7 +584,7 @@ fn op_save(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
         let allowed = by_id(&all, id).is_some_and(|e| {
             fillable(e)
                 && (offered(vault, e, page)
-                    || named(vault, &all, page, &field).iter().any(|n| *n == e))
+                    || named(vault, &all, page, &field).contains(&e))
         });
         if !allowed {
             return refuse("none", "That entry cannot be changed from this page");
