@@ -209,6 +209,42 @@ describe('background', () => {
 });
 
 describe('popup', () => {
+  it('signs in to a server from the popup and keeps no password', async () => {
+    const html = readFileSync(join(process.cwd(), 'browser-extension', 'popup.html'), 'utf8');
+    document.body.innerHTML = html.split('<body>')[1].split('<script')[0];
+    const sent: Record<string, unknown>[] = [];
+    let server = '';
+    runtime.sendMessage = vi.fn((m: Record<string, unknown>) => {
+      sent.push(m);
+      if (m.op === 'vaultUse') server = m.server as string;
+      if (m.op === 'vault' || m.op === 'vaultUse' || m.op === 'vaultSignout')
+        return Promise.resolve({ ok: true, server, servers: [] });
+      if (m.op === 'search')
+        return Promise.resolve({ ok: true, entries: [{ id: 'gh', name: 'GitHub' }] });
+      return Promise.resolve({ ok: false, error: 'unavailable', message: 'Not signed in' });
+    });
+    const at = (id: string) => document.getElementById(id) as HTMLInputElement;
+    await globals.UnvPopup.start(document);
+    await tick();
+    // A locked vault opens the picker, not a dead end.
+    expect(at('vaults').hidden).toBe(false);
+    expect(at('vault-list').textContent).toContain('This computer');
+    const rows = document.querySelectorAll<HTMLButtonElement>('#vault-list button');
+    rows[rows.length - 1].click();
+    at('signin-url').value = 'https://vault.example';
+    at('signin-pass').value = typed;
+    at('signin').dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(at('signin-pass').value).toBe('');
+    await tick();
+    await tick();
+    expect(sent.find((m) => m.op === 'vaultUse')).toMatchObject({
+      server: 'https://vault.example',
+      password: typed,
+    });
+    expect(at('vault-name').textContent).toBe('vault.example');
+    expect(at('results').textContent).toContain('GitHub');
+  });
+
   it('lends a password to another site only after the person says so', async () => {
     const html = readFileSync(join(process.cwd(), 'browser-extension', 'popup.html'), 'utf8');
     document.body.innerHTML = html.split('<body>')[1].split('<script')[0];
