@@ -165,14 +165,16 @@
       if (!target) return { ok: false, message: 'The page changed. Open the popup again.' };
       var base = { id: message.id, field: target, confirmed: message.confirmed };
       if (target.type === 'username') {
-        return fillOne(tab, scan, Object.assign({ want: 'username', fid: target.fid }, base));
+        var who = target.email ? 'email' : 'username';
+        return fillOne(tab, scan, Object.assign({ want: who, fid: target.fid }, base));
       }
       var want = target.type === 'otp' ? 'otp' : 'password';
       return fillOne(tab, scan, Object.assign({ want: want, fid: target.fid }, base)).then(
         function (first) {
           if (!first.ok || first.confirm || !target.user) return first;
           // Asked with the password field's description: that is the field that was classified.
-          return fillOne(tab, scan, Object.assign({ want: 'username', fid: target.user }, base));
+          var name = target.userEmail ? 'email' : 'username';
+          return fillOne(tab, scan, Object.assign({ want: name, fid: target.user }, base));
         },
       );
     });

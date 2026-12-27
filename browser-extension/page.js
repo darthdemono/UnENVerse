@@ -10,6 +10,8 @@
   if (root.UnvPage) return;
 
   var ids = new Map();
+  /** First box of a code split one character per box, to the whole run. */
+  var runs = new Map();
   var next = 1;
 
   function fid(el) {
@@ -94,19 +96,36 @@
   function isOtp(el) {
     if (el.autocomplete === 'one-time-code') return true;
     return (
-      /otp|totp|2fa|mfa|one.?time|verification.?code|auth(entication|enticator)?.?code/i.test(
+      /otp|totp|2fa|mfa|one.?time|verification.?code|auth(entication|enticator)?.?code|\d.?digit.?code/i.test(
         near(el).join(' '),
       ) &&
       (isText(el) || el.type === 'number')
     );
   }
 
+  function isEmail(el) {
+    return el.type === 'email' || /e.?mail/i.test(near(el).join(' '));
+  }
+
   function isUser(el) {
     return (
       el.autocomplete === 'username' ||
-      el.type === 'email' ||
-      /user|email|login/i.test((el.name || '') + ' ' + (el.id || ''))
+      isEmail(el) ||
+      /user|login|identifier|account.?(name|id)/i.test(near(el).join(' '))
     );
+  }
+
+  /** Four to eight one-character boxes in a row are one code. */
+  function codeBoxes(inputs) {
+    var found = [];
+    var run = [];
+    inputs.concat([null]).forEach(function (el) {
+      var digit = el && el.maxLength === 1 && (isText(el) || /number|password/.test(el.type));
+      if (digit && (!run.length || run[0].form === el.form)) return run.push(el);
+      if (run.length >= 4 && run.length <= 8) found.push(run);
+      run = digit ? [el] : [];
+    });
+    return found;
   }
 
   var KEY_WORDS =
@@ -129,6 +148,15 @@
     });
     var out = [];
     var paired = [];
+    runs.clear();
+    codeBoxes(inputs).forEach(function (run) {
+      runs.set(run[0], run);
+      out.push(describe(run[0], 'otp'));
+      paired = paired.concat(run);
+    });
+    inputs = inputs.filter(function (el) {
+      return paired.indexOf(el) < 0;
+    });
     inputs.forEach(function (el, i) {
       if (!isPassword(el)) return;
       var field = describe(el, 'password');
@@ -142,17 +170,24 @@
         if (isPassword(o)) break;
         if (isText(o) && !isOtp(o) && scope.contains(o)) {
           field.user = fid(o);
+          field.userEmail = isEmail(o);
           paired.push(o);
           break;
         }
       }
       out.push(field);
     });
-    var hasPassword = out.length > 0;
+    var hasPassword = out.some(function (f) {
+      return f.type === 'password';
+    });
     inputs.forEach(function (el) {
       if (isPassword(el) || paired.indexOf(el) >= 0) return;
       if (isOtp(el)) out.push(describe(el, 'otp'));
-      else if (!hasPassword && isText(el) && isUser(el)) out.push(describe(el, 'username'));
+      else if (!hasPassword && (isText(el) || el.type === 'email') && isUser(el)) {
+        var field = describe(el, 'username');
+        field.email = isEmail(el);
+        out.push(field);
+      }
     });
     secrets.forEach(function (el) {
       out.push(describe(el, 'secret'));
@@ -168,16 +203,25 @@
     return found;
   }
 
-  function fill(id, value, expectedOrigin) {
-    var el = element(id);
-    // The tab may have moved to another site since the value was asked for.
-    if (location.origin !== expectedOrigin || !el || !visible(el)) return false;
+  function put(el, value) {
     var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
     var setter = Object.getOwnPropertyDescriptor(proto.prototype, 'value').set;
     el.focus();
     setter.call(el, value);
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function fill(id, value, expectedOrigin) {
+    var el = element(id);
+    // The tab may have moved to another site since the value was asked for.
+    if (location.origin !== expectedOrigin || !el || !visible(el)) return false;
+    var run = runs.get(el);
+    if (run && run.length === value.length) {
+      run.forEach(function (box, i) {
+        put(box, value[i]);
+      });
+    } else put(el, value);
     return true;
   }
 
