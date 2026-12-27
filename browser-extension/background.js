@@ -334,6 +334,16 @@
     });
   }
 
+  /** What was read or typed against one vault must not be acted on in another. */
+  function switched(answer) {
+    if (answer.ok) {
+      scans.clear();
+      names.clear();
+      Array.from(drafts.keys()).forEach(drop);
+    }
+    return answer;
+  }
+
   var popupOps = {
     page: scanTab,
     fill: fill,
@@ -354,8 +364,24 @@
           return { origin: undefined };
         })
         .then(function (tab) {
-          return ask({ op: 'search', origin: tab.origin, query: m.query });
+          return ask({ op: 'search', origin: tab.origin, query: m.query, all: m.all === true });
         });
+    },
+    vault: function () {
+      return ask({ op: 'vault' });
+    },
+    vaultUse: function (m) {
+      var request = { op: 'vault_use', server: String(m.server || '') };
+      // Passed straight to the local program and kept nowhere here.
+      if (m.password) {
+        request.user = String(m.user || '');
+        request.password = String(m.password);
+        request.totp = String(m.totp || '');
+      }
+      return ask(request).then(switched);
+    },
+    vaultSignout: function () {
+      return ask({ op: 'vault_signout' }).then(switched);
     },
     copy: function (m) {
       return ask({ op: 'copy', id: m.id, want: m.want });

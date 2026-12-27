@@ -37,13 +37,40 @@
       $('status').textContent = text || '';
     }
 
+    function show(view) {
+      ['home', 'vaults', 'gen'].forEach(function (id) {
+        $(id).hidden = id !== view;
+      });
+      $('gen-open').setAttribute('aria-pressed', String(view === 'gen'));
+    }
+
+    function avatar(name) {
+      var a = el('span', (name.trim()[0] || '?').toUpperCase(), 'avatar');
+      a.setAttribute('aria-hidden', 'true');
+      var hue = 0;
+      for (var i = 0; i < name.length; i++) hue = (hue * 31 + name.charCodeAt(i)) % 360;
+      a.style.setProperty('--hue', hue);
+      return a;
+    }
+
+    function who(title, sub) {
+      var box = el('span', '', 'who');
+      box.append(el('strong', title), el('span', sub, 'dim'));
+      return box;
+    }
+
+    function host(url) {
+      return url ? url.replace(/^https?:\/\//, '') : 'This computer';
+    }
+
     function failed(answer) {
       if (answer && answer.ok) return false;
       var why = (answer && answer.message) || 'No answer';
-      if (answer && (answer.error === 'offline' || answer.error === 'unavailable'))
-        why +=
-          '. Run unv login in a terminal, or unlock the desktop app and allow the browser extension.';
+      if (answer && answer.error === 'offline')
+        why += '. The local program is not connected: run unv guard install-host.';
       status(why);
+      // A locked or signed-out vault is fixed in the picker, so go there.
+      if (answer && answer.error === 'unavailable') openVaults(why);
       return true;
     }
 
@@ -85,15 +112,13 @@
     };
 
     function accountCard(field, account) {
-      var box = el('div', '', field.kind === 'own' ? 'card' : 'card warn');
-      box.append(el('strong', TITLE[field.kind] + account.name));
-      var label = field.type === 'otp' ? 'Fill code' : 'Fill';
-      var line = el('div', account.username || (field.near && field.near[0]) || '', 'dim');
-      box.append(line);
+      var box = el('div', '', field.kind === 'own' ? 'item' : 'item warn');
+      var sub = account.username || (field.near && field.near[0]) || '';
+      box.append(avatar(account.name), who(TITLE[field.kind] + account.name, sub));
       if (field.type !== 'otp' || account.has_totp)
         box.append(
           button(
-            label,
+            field.type === 'otp' ? 'Fill code' : 'Fill',
             function () {
               fill(field, account, false);
             },
@@ -101,7 +126,7 @@
           ),
         );
       (account.shared_with || []).forEach(function (other) {
-        var row = el('div', 'Also used on ' + other + ' ');
+        var row = el('div', 'Also used on ' + other + ' ', 'extra');
         row.append(
           button('Forget', function () {
             send('forget', { id: account.id, origin: other }).then(function (a) {
@@ -134,6 +159,7 @@
           list.append(accountCard(field, account));
         });
       });
+      $('logins-title').hidden = !any;
       if (!any) status(page.fields.length ? 'Nothing saved for this page' : 'No login fields here');
     }
 
@@ -219,41 +245,176 @@
     }
 
     function result(account) {
-      var box = el('div', '', 'card');
-      box.append(el('strong', account.name));
-      box.append(el('div', account.username || account.type, 'dim'));
-      if (account.warning) box.append(el('div', account.warning, 'note'));
+      var box = el('details', '');
+      var head = el('summary', '');
+      head.append(avatar(account.name), who(account.name, account.username || account.type));
+      if (account.warning) head.append(el('span', '!', 'note'));
+      box.append(head);
+      var actions = el('div', '', 'actions');
+      if (account.warning) actions.append(el('div', account.warning, 'note'));
       var wants = [['Copy secret', 'password']];
       if (account.username) wants.unshift(['Copy name', 'username']);
       if (account.has_totp) wants.push(['Copy code', 'otp']);
       wants.forEach(function (w) {
-        box.append(
+        actions.append(
           button(w[0], function () {
             copy(account, w[1]);
           }),
         );
       });
+      box.append(actions);
       return box;
     }
 
     var asked = 0;
-    $('search').addEventListener('input', function () {
+    /** The item list: everything when the box is empty, this site's first. */
+    function search() {
       var mine = ++asked;
-      var query = $('search').value;
-      var list = $('results');
-      if (!query.trim()) {
-        list.textContent = '';
-        return;
-      }
-      send('search', { query: query }).then(function (a) {
+      var query = $('search').value.trim();
+      return send('search', { query: query, all: !query }).then(function (a) {
         // A slower, older answer must not replace a newer one.
-        if (mine !== asked || failed(a)) return;
+        if (mine !== asked || !a || !a.ok) return;
+        var list = $('results');
+        var entries = a.entries || [];
         list.textContent = '';
-        a.entries.forEach(function (account) {
+        entries.forEach(function (account) {
           list.append(result(account));
         });
-        status(a.entries.length ? '' : 'Nothing found');
+        $('results-title').hidden = !entries.length;
+        $('results-title').textContent = query ? 'Results' : 'All items';
+        if (query) status(entries.length ? '' : 'Nothing found');
       });
+    }
+    $('search').addEventListener('input', function () {
+      show('home');
+      search();
+    });
+
+    // ── Which vault ──
+
+    function signinForm(url) {
+      $('vault-list').hidden = true;
+      $('signin').hidden = false;
+      $('signin-url').value = url;
+      $('signin-url-row').hidden = !!url;
+      (url ? $('signin-pass') : $('signin-url')).focus();
+    }
+
+    function vaultRow(name, sub, current, onClick) {
+      var row = button('', onClick, current ? 'vault-row current' : 'vault-row');
+      row.append(avatar(name), who(name, sub), el('span', current ? 'In use' : ''));
+      return row;
+    }
+
+    function paintVaults(v) {
+      $('vault-name').textContent = host(v.server);
+      var list = $('vault-list');
+      list.textContent = '';
+      list.append(
+        vaultRow('This computer', 'The unlocked desktop app', !v.server, function () {
+          use({ server: '' });
+        }),
+      );
+      var signedIn = false;
+      v.servers.forEach(function (s) {
+        var current = s.url === v.server;
+        if (current) signedIn = s.signed_in;
+        var sub = s.signed_in ? 'Signed in' : 'Sign in needed';
+        list.append(
+          vaultRow(host(s.url), sub, current, function () {
+            if (s.signed_in) use({ server: s.url });
+            else signinForm(s.url);
+          }),
+        );
+      });
+      list.append(
+        vaultRow('Add a server', 'Sign in to unv-server', false, function () {
+          signinForm('');
+        }),
+      );
+      $('signout').hidden = !signedIn;
+    }
+
+    function loadVaults() {
+      return send('vault').then(function (v) {
+        if (v && v.ok && v.servers) paintVaults(v);
+      });
+    }
+
+    function openVaults(why) {
+      show('vaults');
+      $('vault-list').hidden = false;
+      $('signin').hidden = true;
+      $('vault-status').textContent = why || '';
+      loadVaults();
+    }
+
+    function clearItems() {
+      $('logins').textContent = '';
+      $('logins-title').hidden = true;
+      $('results').textContent = '';
+      $('results-title').hidden = true;
+      $('pending').hidden = true;
+      status('');
+    }
+
+    /** Changes vault, then shows that vault's items for this page. */
+    function switched(a) {
+      if (!a || !a.ok) {
+        $('vault-status').textContent = (a && a.message) || 'No answer';
+        return;
+      }
+      paintVaults(a);
+      $('signin').hidden = true;
+      $('vault-status').textContent = '';
+      clearItems();
+      show('home');
+      return scan().then(search);
+    }
+
+    function use(choice) {
+      $('vault-status').textContent = choice.password ? 'Signing in…' : '';
+      send('vaultUse', choice).then(switched);
+    }
+
+    $('signin').addEventListener('submit', function (event) {
+      event.preventDefault();
+      var choice = {
+        server: $('signin-url').value.trim(),
+        user: $('signin-user').value.trim(),
+        password: $('signin-pass').value,
+        totp: $('signin-totp').value.trim(),
+      };
+      $('signin-pass').value = '';
+      $('signin-totp').value = '';
+      if (!choice.server || !choice.password) {
+        $('vault-status').textContent = 'Type the server address and the password';
+        return;
+      }
+      use(choice);
+    });
+    $('signout').addEventListener('click', function () {
+      send('vaultSignout').then(function (a) {
+        if (!a || !a.ok) {
+          $('vault-status').textContent = (a && a.message) || 'No answer';
+          return;
+        }
+        paintVaults(a);
+        clearItems();
+        $('vault-status').textContent = 'Signed out';
+      });
+    });
+    $('vault-open').addEventListener('click', function () {
+      if ($('vaults').hidden) openVaults('');
+      else show('home');
+    });
+    $('vault-back').addEventListener('click', function () {
+      // From the sign-in form, back to the list; from the list, back to the items.
+      if (!$('signin').hidden) return openVaults('');
+      show('home');
+    });
+    $('gen-open').addEventListener('click', function () {
+      show($('gen').hidden ? 'gen' : 'home');
     });
 
     $('generate').addEventListener('click', function () {
@@ -294,22 +455,27 @@
       });
     });
 
-    return send('pending')
-      .then(function (a) {
-        if (a && a.ok) pendingCard(a.card);
-        return send('page');
-      })
-      .then(function (page) {
+    function scan() {
+      return send('page').then(function (page) {
         if (failed(page)) return;
         origin = page.origin;
         // The permission prompt names this origin, so it cannot be asked for before it is known.
         $('watch').disabled = false;
-        $('site').textContent = page.origin + (page.vault ? ' · vault: ' + page.vault : '');
+        $('site').textContent = host(page.origin);
         logins(page);
         return send('watch').then(function (w) {
           $('watch').checked = !!(w && w.on);
         });
       });
+    }
+
+    loadVaults();
+    return send('pending')
+      .then(function (a) {
+        if (a && a.ok) pendingCard(a.card);
+        return scan();
+      })
+      .then(search);
   }
 
   root.UnvPopup = { start: start };

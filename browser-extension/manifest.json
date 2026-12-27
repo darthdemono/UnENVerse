@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "UnENVerse",
-  "version": "0.2.0",
-  "description": "Fills and saves logins from your own vault, knows when one site asks for another site's password, and stops secrets being pasted into AI chats. Nothing leaves this computer.",
+  "version": "0.3.0",
+  "description": "Fills and saves logins from your own vault, knows when one site asks for another site's password, and stops secrets being pasted into AI chats. Talks only to your own vault.",
   "permissions": ["nativeMessaging", "activeTab", "scripting", "storage"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "action": {
