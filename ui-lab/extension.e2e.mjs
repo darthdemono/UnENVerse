@@ -45,20 +45,12 @@ const own = `http://127.0.0.1:${port}`;
 const other = `http://localhost:${port}`;
 
 const password = secret();
+const lent = secret();
 run('--init', 'status');
-run(
-  'entry',
-  'add',
-  'Last.fm',
-  '--key',
-  password,
-  '--type',
-  'password',
-  '--account',
-  'joy',
-  '--url',
-  own,
-);
+const add = (name, key, url) =>
+  run('entry', 'add', name, '--key', key, '--type', 'password', '--account', 'joy', '--url', url);
+add('Local Tracker', password, own);
+add('Last.fm', lent, 'https://www.last.fm');
 
 // The shipped extension, with two test-only changes: the site permission is granted up front (a
 // headless browser cannot answer the prompt), and the popup may be driven from a tab.
@@ -101,7 +93,7 @@ try {
 
   // Its own login: name and password.
   await openOn(`${own}/login`);
-  await popup.locator('#logins').getByText('Last.fm').first().waitFor();
+  await popup.locator('#logins').getByText('Local Tracker').first().waitFor();
   await popup.locator('#logins').getByRole('button', { name: 'Fill' }).first().click();
   await popup.getByText('Filled').waitFor();
   assert.equal(await web.locator('[name=username]').inputValue(), 'joy');
@@ -114,7 +106,7 @@ try {
   assert.equal(await web.locator('[name=password]').inputValue(), '', 'filled before the yes');
   await popup.getByRole('button', { name: 'Fill anyway' }).click();
   await popup.getByText('Filled').waitFor();
-  assert.equal(await web.locator('[name=password]').inputValue(), password);
+  assert.equal(await web.locator('[name=password]').inputValue(), lent);
 
   // A login typed for the first time is offered, and saved on a yes.
   await openOn(`${other}/login`);
@@ -131,6 +123,12 @@ try {
   assert.match(run('entry', 'ls'), /localhost/);
 
   console.log('extension: fill, borrowed fill and save passed');
+} catch (error) {
+  // What the popup said is the only clue a runner leaves behind.
+  for (const page of context.pages())
+    if (page.url().startsWith('chrome-extension:'))
+      console.error(await page.locator('body').innerText());
+  throw error;
 } finally {
   await context.close();
   server.close();
