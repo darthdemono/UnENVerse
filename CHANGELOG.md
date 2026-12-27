@@ -9,6 +9,7 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 - **The browser extension is a password manager (R37).** The toolbar popup fills, saves and updates logins and generates passwords. Switch it on with **Settings, Allow the browser extension**. Nothing is drawn inside web pages.
 - **Keys and other secrets.** On sites where saving is on, the extension offers to keep API keys, tokens, webhooks, calendar feed addresses, database URLs and private keys that you type or copy, and fills keys back.
 - The browser host can be registered with Brave, and uses your `unv-server` when one is set at install time. The popup says which vault answered.
+- **2FA set-up.** Copy the setup key a site shows and add it to that login from the popup.
 - **Search and copy from the popup.** The local program does the copying and clears the clipboard after 30 seconds.
 - Login handling covers two-step logins, password change forms, one-box-per-digit codes, email boxes and forms inside web components.
 - **It knows another service's password.** A field asking for your Last.fm password on another site is offered that entry, after one confirmation that names the site. The entry records who else holds the password, a password change lists those sites, and typing a known password somewhere new offers to record it. Look-alike sites get nothing.

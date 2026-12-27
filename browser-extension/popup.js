@@ -163,6 +163,8 @@
             : 'Save the ' + what + ' you just used on ' + card.origin + '?',
         offer_update:
           'The ' + what + ' for ' + card.name + ' differs from the one you typed. Update it?',
+        offer_totp:
+          'Add this 2FA key to your ' + card.name + ' login, so its codes can be filled here?',
         offer_share:
           'You typed your ' +
           card.name +
@@ -195,6 +197,7 @@
           ['Remember', 'share'],
           ['Save as separate', 'save'],
         ],
+        offer_totp: [['Add 2FA', 'totp']],
         mismatch: what === 'password' ? [] : [['Save as separate', 'save']],
         reuse_warning: [],
         danger: [],

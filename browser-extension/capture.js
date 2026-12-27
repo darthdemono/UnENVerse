@@ -77,6 +77,8 @@
   /** A single unbroken run long enough to be a key; the host decides whether it is one. */
   function keyShaped(text) {
     var v = String(text || '').trim();
+    // Authenticator keys are printed in groups of four.
+    if (/^([A-Za-z2-7]{4}[ -]){3,}[A-Za-z2-7]{1,4}$/.test(v)) v = v.replace(/[ -]/g, '');
     return v.length >= 16 && v.length <= 4096 && !/\s/.test(v) ? v : '';
   }
 

@@ -533,7 +533,7 @@ impl EntryFields {
             || self.totp_counter.is_some()
     }
 
-    fn apply_totp(&self, entry: &mut Value) -> CliResult {
+    pub(crate) fn apply_totp(&self, entry: &mut Value) -> CliResult {
         let raw = if self.totp_stdin {
             Some(read_stdin()?)
         } else {
