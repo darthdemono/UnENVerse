@@ -512,6 +512,24 @@ describe('migration', () => {
     expect($<HTMLButtonElement>('migrate-apply').disabled).toBe(true);
   });
 
+  it('does not import into the vault on this computer while a server vault is open', async () => {
+    const calls: string[] = [];
+    tauri((c) => {
+      calls.push(c);
+      return plan(0);
+    });
+    await start();
+    fill();
+    await preview();
+    // Connected to a server after a clean preview: Apply would have written the local vault.
+    const fresh = (await import('../src/ts/state')).st;
+    fresh.store = { isRemote: true } as typeof fresh.store;
+    $('migrate-apply').click();
+    await preview();
+    expect(calls).toEqual(['migrate_plan']);
+    expect($('migrate-status').textContent).toContain('server vault');
+  });
+
   it('a conflict keeps Apply disabled', async () => {
     tauri(() => plan(1));
     await start();

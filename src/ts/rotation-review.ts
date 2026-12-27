@@ -9,6 +9,7 @@
 import { html, setHtml } from './html';
 import { showConfirm, showToast } from './utils';
 import { invokeTauri, isTauri } from './tauri';
+import { st } from './state';
 
 export interface Rotation {
   run: string;
@@ -89,6 +90,14 @@ export function render(runs: Rotation[]) {
 export async function refreshRotations(): Promise<void> {
   const box = document.getElementById('rotation-list');
   if (!box || !isTauri()) return;
+  // The command reads the vault on this computer, which is not the one on screen.
+  if (st.store.isRemote) {
+    setHtml(
+      box,
+      html`<p class="tool-hint">Rotations for a server vault are not shown in the desktop app yet.</p>`,
+    );
+    return;
+  }
   try {
     setHtml(box, render(await invokeTauri<Rotation[]>('rotation_review')));
   } catch (e) {

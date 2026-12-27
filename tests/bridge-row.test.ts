@@ -80,6 +80,23 @@ describe('allow local scripts settings row', () => {
     expect(ext().checked).toBe(false);
   });
 
+  it('turns off the actions on the local vault while a server vault is open', async () => {
+    tauri(async () => ({ enabled: false }));
+    const { st } = await import('../src/ts/state');
+    const m = await import('../src/ts/settings-panel');
+    const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
+    const local = st.store;
+    // The panel changed the local master password while the person was looking at a server vault.
+    st.store = { isRemote: true } as typeof st.store;
+    m.openSettings();
+    expect(button('s-rekey').disabled).toBe(true);
+    expect(button('s-archive-restore-btn').disabled).toBe(true);
+    st.store = local;
+    m.openSettings();
+    expect(button('s-rekey').disabled).toBe(false);
+    expect(button('s-archive-restore-btn').disabled).toBe(false);
+  });
+
   it('puts the switch back when the desktop refuses', async () => {
     const invoke = vi.fn(async (cmd: string) => {
       if (cmd === 'bridge_status') return { enabled: false };

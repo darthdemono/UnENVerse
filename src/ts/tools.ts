@@ -354,6 +354,14 @@ export function initTools() {
         status.style.display = '';
         return;
       }
+      // Applying would write the vault on this computer, not the server's.
+      if (st.store.isRemote) {
+        status.textContent =
+          'Migration into a server vault is not in the desktop app yet. Disconnect first.';
+        status.className = 'tool-status warn';
+        status.style.display = '';
+        return;
+      }
       try {
         const parsed = await invokeTauri<{
           format: string;
@@ -394,7 +402,7 @@ export function initTools() {
     void (async () => {
       const status = document.getElementById('migrate-status');
       const input = migrationInput();
-      if (!status || !input || !migrationPlanIsCurrent || !invoke) return;
+      if (!status || !input || !migrationPlanIsCurrent || !invoke || st.store.isRemote) return;
       migrateApply.disabled = true;
       try {
         const applied = await invokeTauri<{
