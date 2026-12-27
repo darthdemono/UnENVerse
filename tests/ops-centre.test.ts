@@ -153,6 +153,17 @@ describe('Operations centre', () => {
     expect($('ops-status').textContent).toBe('Could not read: disk on fire');
   });
 
+  it('does not ask to unlock while connected to a server, or read the local vault', async () => {
+    const invoke = vi.fn(async () => overview());
+    const m = await boot(invoke);
+    const { st } = await import('../src/ts/state');
+    Object.defineProperty(st, 'store', { value: { isRemote: true }, configurable: true });
+    invoke.mockClear();
+    await m.refreshOperations();
+    expect($('ops-status').textContent).toContain('server vault');
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('cancels a run only after the person confirms, then refreshes', async () => {
     const invoke = vi.fn(async (cmd: string) =>
       cmd === 'operations_overview' ? overview() : null,
