@@ -45,6 +45,7 @@ const own = `http://127.0.0.1:${port}`;
 const other = `http://localhost:${port}`;
 
 const password = secret();
+run('--init', 'status');
 run(
   'entry',
   'add',

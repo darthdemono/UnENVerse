@@ -18,6 +18,7 @@ rules:
       - build.yml
       - ci.yml
       - coverage-rust.yml
+      - extension.yml
   superfluous-actions:
     ignore:
       - build.yml
