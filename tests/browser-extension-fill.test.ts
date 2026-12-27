@@ -21,6 +21,7 @@ interface Page {
 }
 interface Capture {
   install: (doc: Document, send: (m: unknown) => void, hooks?: object) => void;
+  collect: (doc: Document) => unknown;
 }
 type Listener = (message: unknown, sender: unknown, reply: (a: unknown) => void) => boolean;
 
