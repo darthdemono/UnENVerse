@@ -55,6 +55,31 @@ describe('allow local scripts settings row', () => {
     expect(text).not.toContain('process 2 ');
   });
 
+  it('switches the browser extension through the desktop, and puts it back when refused', async () => {
+    let refuse = false;
+    const invoke = vi.fn(async (cmd: string, args?: unknown) => {
+      if (cmd === 'bridge_status') return { enabled: false, browser: true };
+      if (refuse) throw new Error('socket busy');
+      return { browser: (args as { enabled: boolean }).enabled };
+    });
+    tauri(invoke);
+    const ext = () => document.getElementById('s-browser') as HTMLInputElement;
+    const m = await import('../src/ts/settings-panel');
+    m.openSettings();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ext().checked).toBe(true);
+    ext().checked = false;
+    ext().onchange?.(new Event('change'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(invoke).toHaveBeenCalledWith('browser_set_enabled', { enabled: false });
+    expect(ext().checked).toBe(false);
+    refuse = true;
+    ext().checked = true;
+    ext().onchange?.(new Event('change'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ext().checked).toBe(false);
+  });
+
   it('puts the switch back when the desktop refuses', async () => {
     const invoke = vi.fn(async (cmd: string) => {
       if (cmd === 'bridge_status') return { enabled: false };
