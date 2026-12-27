@@ -114,7 +114,46 @@ pub fn dispatch(request: &[u8], vault: &mut Value) -> (Value, bool) {
         let origin = msg.get("origin").and_then(Value::as_str).unwrap_or("");
         crate::matlog::note("browser_fill", origin, value);
     }
-    (out.reply, out.changed)
+    let reply = if op == "copy" {
+        deliver_copy(out.reply, copy_for_a_while)
+    } else {
+        out.reply
+    };
+    (reply, out.changed)
+}
+
+/// How long a copied secret stays on the clipboard.
+const COPY_SECONDS: u64 = 30;
+
+/// Copies, then clears if nothing else was copied meanwhile. The timer lives in this process, which
+/// the browser keeps running while the extension is connected.
+fn copy_for_a_while(text: &str) -> bool {
+    static CLEARER: std::sync::OnceLock<crate::clipboard::Clearer> = std::sync::OnceLock::new();
+    let done = crate::clipboard::put(text);
+    if done {
+        CLEARER
+            .get_or_init(crate::clipboard::Clearer::system)
+            .schedule(
+                text.to_string(),
+                std::time::Duration::from_secs(COPY_SECONDS),
+                |_| {},
+            );
+    }
+    done
+}
+
+/// Takes the value out of a `copy` answer and puts it on the clipboard: the browser is told only
+/// that it happened.
+fn deliver_copy(mut reply: Value, put: impl FnOnce(&str) -> bool) -> Value {
+    let Some(value) = reply.as_object_mut().and_then(|o| o.remove("value")) else {
+        return reply;
+    };
+    if put(value.as_str().unwrap_or("")) {
+        reply["clears_in"] = json!(COPY_SECONDS);
+        reply
+    } else {
+        json!({ "ok": false, "error": "clipboard", "message": "Could not reach the clipboard" })
+    }
 }
 
 /// Says on a page classification which vault answered, for the popup to show.
@@ -450,6 +489,24 @@ mod tests {
             .starts_with("Library"));
         assert!(manifest_dir("chrome", "windows").is_none());
         assert!(manifest_dir("opera", "linux").is_none());
+    }
+
+    #[test]
+    fn a_copied_value_never_reaches_the_browser() {
+        let held = std::cell::RefCell::new(String::new());
+        let value = "a1".repeat(10);
+        let reply = deliver_copy(json!({ "ok": true, "value": value }), |v| {
+            held.borrow_mut().push_str(v);
+            true
+        });
+        assert_eq!(*held.borrow(), value);
+        assert!(reply.get("value").is_none());
+        assert_eq!(reply["clears_in"], COPY_SECONDS);
+        let failed = deliver_copy(json!({ "ok": true, "value": value }), |_| false);
+        assert_eq!(failed["error"], "clipboard");
+        assert!(failed.get("value").is_none());
+        let refused = json!({ "ok": false, "error": "none" });
+        assert_eq!(deliver_copy(refused.clone(), |_| true), refused);
     }
 
     #[test]

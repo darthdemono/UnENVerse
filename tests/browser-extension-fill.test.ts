@@ -121,6 +121,34 @@ describe('email and split code boxes', () => {
   });
 });
 
+describe('forms that are not one simple login', () => {
+  const run = (html: string, values: Record<string, string>) => {
+    document.body.innerHTML = html;
+    Object.entries(values).forEach(([id, v]) => {
+      (document.getElementById(id) as HTMLInputElement).value = v;
+    });
+    return globals.UnvCapture.collect(document) as { type: string; password: string } | null;
+  };
+  const box = (id: string) => `<input id="${id}" type="password" />`;
+
+  it('takes the new password of a change form, not the old one', () => {
+    const form = `<form>${box('old')}${box('new')}${box('again')}</form>`;
+    const before = 'b'.repeat(12);
+    const after = 'c'.repeat(12);
+    expect(run(form, { old: before, new: after, again: after })?.password).toBe(after);
+  });
+
+  it('remembers the name on a first step, and finds boxes inside a shadow root', () => {
+    const first = run('<input id="u" name="username" type="text" />', { u: 'joy' });
+    expect(first).toMatchObject({ type: 'unv-username', username: 'joy', password: '' });
+    document.body.innerHTML = '<div id="host"></div>';
+    const shadow = document.getElementById('host')!.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<input type="password" name="p" />';
+    const found = globals.UnvPage.scan(document) as { type: string }[];
+    expect(found.map((f) => f.type)).toEqual(['password']);
+  });
+});
+
 describe('keys and other secrets', () => {
   const key = 'a1b2c3d4'.repeat(4);
   const PAGE = `
