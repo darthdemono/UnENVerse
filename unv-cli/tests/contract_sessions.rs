@@ -123,6 +123,90 @@ fn tokens_in(v: &Vault) -> Vec<String> {
     found
 }
 
+/// Runs the browser host over one batch of requests and returns its answers.
+#[cfg(unix)]
+fn host(v: &Vault, requests: &[Value]) -> Vec<Value> {
+    use std::io::Write;
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_unv"));
+    for var in ["UNV_SERVER_URL", "UNV_TOKEN", "UNV_PASSWORD", "UNV_USER"] {
+        c.env_remove(var);
+    }
+    c.env("HOME", v.path("home"))
+        .env("XDG_DATA_HOME", v.path("data"))
+        .env("XDG_CONFIG_HOME", v.path("config"))
+        .env("XDG_STATE_HOME", v.path("state"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    c.args(["guard", "host"]);
+    let mut child = c.spawn().unwrap();
+    let mut input = Vec::new();
+    for r in requests {
+        let body = r.to_string().into_bytes();
+        input.extend((body.len() as u32).to_ne_bytes());
+        input.extend(body);
+    }
+    child.stdin.take().unwrap().write_all(&input).unwrap();
+    let out = child.wait_with_output().unwrap().stdout;
+    let mut answers = Vec::new();
+    let mut at = 0;
+    while at + 4 <= out.len() {
+        let n = u32::from_ne_bytes(out[at..at + 4].try_into().unwrap()) as usize;
+        answers.push(serde_json::from_slice(&out[at + 4..at + 4 + n]).unwrap());
+        at += 4 + n;
+    }
+    answers
+}
+
+/// The extension had no way to sign in: only a terminal could give the browser a server.
+#[cfg(unix)]
+#[test]
+fn the_browser_host_signs_in_picks_a_vault_and_signs_out() {
+    use serde_json::json;
+    let (v, s) = setup("host-signin");
+    let search = json!({ "op": "search", "query": "WebKey" });
+    let a = host(
+        &v,
+        &[
+            json!({ "op": "vault" }),
+            json!({ "op": "vault_use", "server": s.url }),
+            json!({ "op": "vault_use", "server": "http://vault.example.com", "password": ALICE }),
+            json!({ "op": "vault_use", "server": s.url, "user": "alice", "password": BOB }),
+            json!({ "op": "vault_use", "server": s.url, "user": "alice", "password": ALICE }),
+            search.clone(),
+        ],
+    );
+    assert_eq!(a[0]["server"], "");
+    assert_eq!(a[1]["error"], "signin");
+    assert_eq!(a[2]["error"], "invalid");
+    assert_eq!(a[3]["error"], "signin");
+    assert_eq!(a[4]["server"], s.url.as_str());
+    assert_eq!(a[5]["entries"][0]["name"], "WebKey");
+    // No token or password travels back to the browser.
+    let said = serde_json::to_string(&a).unwrap();
+    assert!(!said.contains(ALICE));
+    for token in tokens_in(&v) {
+        assert!(!said.contains(&token));
+    }
+
+    // The choice outlives the process; signing out removes the session.
+    let b = host(
+        &v,
+        &[
+            json!({ "op": "vault" }),
+            json!({ "op": "vault_signout" }),
+            search.clone(),
+            json!({ "op": "vault_use", "server": "" }),
+            json!({ "op": "vault_signout" }),
+        ],
+    );
+    assert_eq!(b[0]["server"], s.url.as_str());
+    assert_eq!(b[1]["ok"], true);
+    assert_eq!(b[2]["error"], "unavailable");
+    assert_eq!(b[3]["server"], "");
+    assert_eq!(b[4]["error"], "invalid");
+    assert!(tokens_in(&v).is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn login_caches_a_private_session_after_which_no_password_is_needed() {
