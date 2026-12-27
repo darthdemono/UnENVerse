@@ -8,6 +8,7 @@
  * `html` template, because names come from the vault.
  */
 import { html, setHtml } from './html';
+import { st } from './state';
 import { initRotationReview, refreshRotations } from './rotation-review';
 import { showConfirm, showToast } from './utils';
 import { invokeTauri, isTauri } from './tauri';
@@ -185,6 +186,13 @@ export async function refreshOperations(): Promise<void> {
   if (!document.getElementById('ops-list')) return;
   if (!isTauri()) {
     say('The Operations centre is in the desktop app. In a terminal: unv ops ls.', 'err');
+    setHtml($('ops-list'), '');
+    return;
+  }
+  // The overview is read from the vault on this computer. Connected to a server, that vault is
+  // locked (or is a different one), which used to read as "unlock the vault".
+  if (st.store.isRemote) {
+    say('Operations for a server vault are not shown in the desktop app yet.', 'err');
     setHtml($('ops-list'), '');
     return;
   }
