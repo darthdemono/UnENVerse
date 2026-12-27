@@ -4,6 +4,10 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 
 ## Unreleased
 
+### Internal
+
+- CI runs the browser extension in Chromium against the real host.
+
 ### Fixed
 
 - With a server vault open, the desktop app no longer changes, archives or shows the vault on this computer from Settings, Rotations or Migration.
