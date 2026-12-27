@@ -394,6 +394,39 @@ interface ForgetReport {
   unreachable: string[];
 }
 
+/**
+ * These act on this machine's vault file. While a server vault is open, the person would
+ * believe they changed the server's, so they are off until the app is back on the local one.
+ */
+function gateServerVault(): void {
+  const ids = [
+    's-rekey',
+    's-forget',
+    's-autokey-show',
+    's-instance-activate',
+    's-archive-btn',
+    's-archive-restore-btn',
+    's-recovery-key',
+    's-recovery-package',
+    's-recovery-drill',
+    's-recovery-schedule',
+    's-recovery-drill-schedule',
+  ];
+  for (const id of ids) {
+    const b = document.getElementById(id) as HTMLButtonElement | null;
+    if (!b) continue;
+    if (st.store.isRemote) {
+      b.disabled = true;
+      b.dataset.serverGated = '1';
+      b.title = 'This acts on the vault on this computer. Disconnect from the server first.';
+    } else if (b.dataset.serverGated) {
+      b.disabled = false;
+      b.title = '';
+      delete b.dataset.serverGated;
+    }
+  }
+}
+
 /** R20: change the master password, and forget the old values of one entry. */
 function wirePasswordRows(): void {
   const rekey = document.getElementById('s-rekey') as HTMLButtonElement | null;
@@ -1257,6 +1290,7 @@ export function openSettings() {
   wireUpdateRow();
   wireArchiveRows();
   wireRecoveryRows();
+  gateServerVault();
   void wireEntropyRow(s.entropySource || 'os');
 
   const runOnboarding = document.getElementById('s-run-onboarding');

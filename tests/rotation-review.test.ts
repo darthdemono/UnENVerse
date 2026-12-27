@@ -208,3 +208,16 @@ describe('Rotation review', () => {
     expect(list().textContent).toBe('');
   });
 });
+
+describe('rotations on a server vault', () => {
+  it('does not show the rotations of the vault on this computer', async () => {
+    await boot();
+    const { st } = await import('../src/ts/state');
+    st.store = { isRemote: true } as typeof st.store;
+    calls = [];
+    const m = await import('../src/ts/rotation-review');
+    await m.refreshRotations();
+    expect(calls.map((c) => c.cmd)).not.toContain('rotation_review');
+    expect(list().textContent).toContain('server vault');
+  });
+});
