@@ -36,6 +36,8 @@ pub struct Incoming {
     pub secret_type: String,
     /// Folder / vault name at the source, kept as a category.
     pub folder: Option<String>,
+    /// Further private values (a card's code, an identity's fields).
+    pub extra: Vec<(String, String)>,
 }
 
 impl Incoming {
@@ -99,6 +101,7 @@ pub fn read_nextcloud(doc: &Value) -> (Vec<Incoming>, usize) {
                         totp: None,
                         secret_type: ty.into(),
                         folder: Some("Nextcloud".into()),
+                        extra: Vec::new(),
                     });
                 }
             }
@@ -214,6 +217,7 @@ pub fn read_bitwarden(doc: &Value) -> (Vec<Incoming>, usize) {
                     notes,
                     totp,
                     folder,
+                    extra: Vec::new(),
                 }
             }
             2 => {
@@ -233,6 +237,7 @@ pub fn read_bitwarden(doc: &Value) -> (Vec<Incoming>, usize) {
                     totp: None,
                     secret_type: classify(&notes.unwrap_or_default()),
                     folder,
+                    extra: Vec::new(),
                 }
             }
             _ => {
@@ -376,6 +381,7 @@ pub fn read_onepassword(doc: &Value) -> (Vec<Incoming>, usize) {
             notes,
             totp,
             folder: vault_name,
+            extra: Vec::new(),
         };
         if rec.is_usable() {
             out.push(rec);
@@ -462,6 +468,7 @@ pub fn read_proton(doc: &Value) -> Result<(Vec<Incoming>, usize), String> {
                         notes: note,
                         totp: s(content.and_then(|c| c.get("totpUri"))),
                         folder: vault_name.clone(),
+                        extra: Vec::new(),
                     }
                 }
                 "note" => {
@@ -478,11 +485,18 @@ pub fn read_proton(doc: &Value) -> Result<(Vec<Incoming>, usize), String> {
                         notes: None,
                         totp: None,
                         folder: vault_name.clone(),
+                        extra: Vec::new(),
                     }
                 }
-                // alias, creditCard, identity: nothing here can hold them
-                // faithfully, and mangling a card number into an `api_key` is
-                // worse than saying it was skipped.
+                "creditCard" | "identity" | "sshKey" | "wifi" => {
+                    let Some(rec) = proton_other(&kind, content, name, note, vault_name.clone())
+                    else {
+                        skipped += 1;
+                        continue;
+                    };
+                    rec
+                }
+                // An alias holds no secret; custom items have no fixed shape.
                 _ => {
                     skipped += 1;
                     continue;
@@ -496,6 +510,54 @@ pub fn read_proton(doc: &Value) -> Result<(Vec<Incoming>, usize), String> {
         }
     }
     Ok((out, skipped))
+}
+
+/// A Proton card, identity, SSH key or Wi-Fi item: the value that identifies it becomes the
+/// secret and every other filled field is kept beside it, private.
+fn proton_other(
+    kind: &str,
+    content: Option<&Value>,
+    provider: String,
+    notes: Option<String>,
+    folder: Option<String>,
+) -> Option<Incoming> {
+    let fields = content?.as_object()?;
+    let (keys, secret_type): (&[&str], &str) = match kind {
+        "creditCard" => (&["number"], "api_key"),
+        "identity" => (
+            &[
+                "passportNumber",
+                "socialSecurityNumber",
+                "licenseNumber",
+                "email",
+                "fullName",
+            ],
+            "identity_document",
+        ),
+        "sshKey" => (&["privateKey"], "ssh_key"),
+        _ => (&["password"], "password"),
+    };
+    let (used, secret) = keys.iter().find_map(|k| Some((*k, s(fields.get(*k))?)))?;
+    let mut extra: Vec<(String, String)> = fields
+        .iter()
+        .filter(|(k, _)| k.as_str() != used)
+        .filter_map(|(k, v)| Some((k.clone(), s(Some(v))?)))
+        .collect();
+    // A Wi-Fi password or an identity document belongs to no web page.
+    if kind == "identity" || kind == "wifi" {
+        extra.push(("kind".into(), kind.into()));
+    }
+    Some(Incoming {
+        provider,
+        secret,
+        username: None,
+        url: None,
+        notes,
+        totp: None,
+        secret_type: secret_type.into(),
+        folder,
+        extra,
+    })
 }
 
 /// Guess a secret type from the value's own shape.
@@ -658,6 +720,22 @@ fn merge(
                 }
                 if let Some(n) = &rec.notes {
                     e["notes"] = json!(n);
+                }
+                if !rec.extra.is_empty() {
+                    let extra: Vec<Value> = rec
+                        .extra
+                        .iter()
+                        .map(|(k, v)| json!({ "key": k, "value": v, "public": false }))
+                        .collect();
+                    e["extra_vars"] = json!(extra);
+                }
+                // A card number or an identity document is never offered to a web page.
+                if rec
+                    .extra
+                    .iter()
+                    .any(|(k, _)| k == "verificationNumber" || k == "kind")
+                {
+                    e["browser_fill"] = json!(false);
                 }
                 if let Some(t) = &rec.totp {
                     // The vault holds third-party TOTP seeds (Phase 22), so the
@@ -879,5 +957,33 @@ mod export_text_tests {
         let refused = super::export_text("proton", zipped("Proton Pass/data.pgp")).unwrap_err();
         assert!(refused.contains("encryption off"));
         assert!(super::export_text("bitwarden", vec![0xff]).is_err());
+    }
+
+    /// These were dropped as "skipped", so leaving Proton Pass lost them.
+    #[test]
+    fn proton_cards_identities_keys_and_wifi_are_kept() {
+        let item = |kind: &str, content: serde_json::Value| serde_json::json!({ "data": { "type": kind, "metadata": { "name": kind }, "content": content } });
+        let filled = |k: &str| "7".repeat(k.len());
+        let doc = serde_json::json!({ "vaults": { "v": { "items": [
+            item("creditCard", serde_json::json!({ "number": filled("number"), "verificationNumber": "000", "pin": "" })),
+            item("identity", serde_json::json!({ "fullName": "A Person", "city": "Pécs" })),
+            item("sshKey", serde_json::json!({ "privateKey": filled("key"), "publicKey": "ssh-ed25519 AAAA" })),
+            item("wifi", serde_json::json!({ "ssid": "home", "password": filled("wifi") })),
+            item("identity", serde_json::json!({})),
+            item("alias", serde_json::json!({})),
+        ] } } });
+        let (out, skipped) = super::read_proton(&doc).unwrap();
+        assert_eq!(skipped, 2);
+        let kinds: Vec<&str> = out.iter().map(|r| r.secret_type.as_str()).collect();
+        assert_eq!(
+            kinds,
+            ["api_key", "identity_document", "ssh_key", "password"]
+        );
+        assert!(out[0].extra.iter().any(|(k, _)| k == "verificationNumber"));
+        assert!(!out[0]
+            .extra
+            .iter()
+            .any(|(k, _)| k == "pin" || k == "number"));
+        assert!(out[1].extra.iter().any(|(k, _)| k == "kind"));
     }
 }
