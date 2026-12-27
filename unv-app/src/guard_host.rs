@@ -156,6 +156,121 @@ fn deliver_copy(mut reply: Value, put: impl FnOnce(&str) -> bool) -> Value {
     }
 }
 
+// ── Which vault ──────────────────────────────────────────────────────────────
+
+/// A server address the popup may send a password to: https, or http to this computer only.
+fn server_url(raw: &str) -> Result<String, &'static str> {
+    const WANT: &str = "Type the server address, such as https://vault.example.com";
+    let typed = raw.trim().trim_end_matches('/');
+    let url = reqwest::Url::parse(typed).map_err(|_| WANT)?;
+    let host = url.host_str().ok_or(WANT)?;
+    let local = host == "localhost"
+        || host == "[::1]"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|a| a.is_loopback());
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Leave the name and password out of the address");
+    }
+    match url.scheme() {
+        "https" => Ok(typed.to_string()),
+        "http" if local => Ok(typed.to_string()),
+        "http" => Err("Use https: a password must not cross the network unencrypted"),
+        _ => Err(WANT),
+    }
+}
+
+/// The server in use: what the popup chose, else what the wrapper was installed with.
+fn chosen_server(fallback: Option<&str>) -> Option<String> {
+    match crate::session::browser_choice() {
+        Some(choice) => Some(choice).filter(|c| !c.is_empty()),
+        None => fallback.map(str::to_string),
+    }
+}
+
+/// The current vault and the ones that can be picked. No token is ever included.
+fn vault_status(current: Option<&str>, fallback: Option<&str>) -> Value {
+    let mut urls: Vec<String> = crate::session::list_all()
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    urls.extend(current.into_iter().chain(fallback).map(str::to_string));
+    urls.sort();
+    urls.dedup();
+    let servers: Vec<Value> = urls
+        .iter()
+        .map(|u| json!({ "url": u, "signed_in": crate::session::load(u, None).is_some() }))
+        .collect();
+    json!({ "ok": true, "server": current.unwrap_or(""), "servers": servers })
+}
+
+/// Signs in and caches the session exactly as `unv login` does. The password is used once here
+/// and never written anywhere.
+fn sign_in(
+    server: &str,
+    user: &str,
+    password: &str,
+    totp: Option<&str>,
+) -> crate::error::CliResult {
+    crate::tls::use_remembered(crate::session::fingerprint(server).as_deref());
+    let remote = if user.is_empty() {
+        crate::access::RemoteClient::connect(server, password)?
+    } else {
+        crate::access::RemoteClient::connect_as_user(server, user, password, totp)?
+    };
+    let subject = if user.is_empty() {
+        crate::session::OWNER_SUBJECT
+    } else {
+        user
+    };
+    crate::session::save(server, &remote.token, subject)
+}
+
+/// The popup's vault picker: `vault`, `vault_use` and `vault_signout`. `None` for any other op.
+fn vault_op(msg: &Value, fallback: Option<&str>) -> Option<Value> {
+    let field = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("");
+    let refuse =
+        |code: &str, message: &str| json!({ "ok": false, "error": code, "message": message });
+    let current = chosen_server(fallback);
+    let choose = |server: &str| match crate::session::set_browser_choice(server) {
+        Ok(()) => vault_status(Some(server).filter(|s| !s.is_empty()), fallback),
+        Err(e) => refuse("save", &e.message),
+    };
+    Some(match field("op") {
+        "vault" => vault_status(current.as_deref(), fallback),
+        "vault_use" if field("server").is_empty() => choose(""),
+        "vault_use" => {
+            // A server signed in from a terminal is taken as it was written there.
+            let asked = field("server");
+            let server = match crate::session::load(asked, None) {
+                Some(_) => asked.to_string(),
+                None => match server_url(asked) {
+                    Ok(s) => s,
+                    Err(why) => return Some(refuse("invalid", why)),
+                },
+            };
+            let password = field("password");
+            if !password.is_empty() {
+                let totp = Some(field("totp")).filter(|t| !t.is_empty());
+                if let Err(e) = sign_in(&server, field("user").trim(), password, totp) {
+                    return Some(refuse("signin", &e.message));
+                }
+            } else if crate::session::load(&server, None).is_none() {
+                return Some(refuse("signin", "Type the password to sign in"));
+            }
+            choose(&server)
+        }
+        "vault_signout" => match current.as_deref() {
+            Some(server) => match crate::session::clear(server, None) {
+                Ok(()) => vault_status(Some(server), fallback),
+                Err(e) => refuse("save", &e.message),
+            },
+            None => refuse("invalid", "This computer has no sign-in to remove"),
+        },
+        _ => return None,
+    })
+}
+
 /// Says on a page classification which vault answered, for the popup to show.
 fn name_vault(mut reply: Value, server: Option<&str>) -> Value {
     if reply.get("fields").is_some() {
@@ -166,19 +281,30 @@ fn name_vault(mut reply: Value, server: Option<&str>) -> Value {
 
 /// Runs the host on this process's stdin and stdout until the browser closes the pipe.
 ///
-/// With a `server` every request goes there. Without one it goes to the unlocked desktop when
+/// The popup may choose another vault at any time; `fallback` is only the installed default.
+/// With a server every request goes there. Without one it goes to the unlocked desktop when
 /// that allows the browser (it is then the only holder of the key), and otherwise to `open`,
 /// which works with a cached session or `UNV_PASSWORD`. `open` runs again for every request, so
 /// a lock is noticed at once.
 pub fn run(
-    server: Option<&str>,
-    mut open: impl FnMut() -> crate::error::CliResult<crate::access::Access>,
+    fallback: Option<&str>,
+    mut open: impl FnMut(Option<&str>) -> crate::error::CliResult<crate::access::Access>,
 ) -> crate::error::CliResult {
     let io = |e: std::io::Error| crate::error::CliError::from(e.to_string());
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let (mut r, mut w) = (stdin.lock(), stdout.lock());
     while let Some(req) = read_frame(&mut r, MAX_FRAME).map_err(io)? {
+        let msg = request_op(&req).unwrap_or(Value::Null);
+        if let Some(reply) = vault_op(&msg, fallback) {
+            write_frame(&mut w, reply.to_string().as_bytes()).map_err(io)?;
+            continue;
+        }
+        let chosen = chosen_server(fallback);
+        let server = chosen.as_deref();
+        if let Some(s) = server {
+            crate::tls::use_remembered(crate::session::fingerprint(s).as_deref());
+        }
         // The desktop holds the local vault, which is not the one a server user means.
         let relayed = if server.is_none() {
             crate::bridge::relay(&req)
@@ -187,7 +313,7 @@ pub fn run(
         };
         let reply = match relayed {
             Some(reply) => reply,
-            None => match open().and_then(|a| a.load_vault().map(|v| (a, v))) {
+            None => match open(server).and_then(|a| a.load_vault().map(|v| (a, v))) {
                 Ok((access, mut vault)) => {
                     let (reply, changed) = dispatch(&req, &mut vault);
                     match changed.then(|| access.save(&vault)) {
@@ -354,6 +480,29 @@ mod tests {
         let mut out = (b.len() as u32).to_ne_bytes().to_vec();
         out.extend(b);
         out
+    }
+
+    #[test]
+    fn a_password_is_only_sent_to_https_or_this_computer() {
+        for ok in [
+            "https://vault.example.com/",
+            " http://localhost:8743 ",
+            "http://127.0.0.1:1",
+            "http://[::1]:2",
+        ] {
+            assert_eq!(server_url(ok).unwrap(), ok.trim().trim_end_matches('/'));
+        }
+        for bad in [
+            "",
+            "vault.example.com",
+            "ftp://vault.example.com",
+            "http://vault.example.com",
+            "http://192.168.1.4",
+            "http://localhost.evil.example",
+            "https://me@vault.example.com",
+        ] {
+            assert!(server_url(bad).is_err(), "{bad}");
+        }
     }
 
     fn answers(out: &[u8]) -> Vec<Value> {

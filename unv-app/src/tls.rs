@@ -83,6 +83,16 @@ pub fn adopt_remembered(fingerprint: &str) {
     *POLICY.write().unwrap() = TlsPolicy::Pin(tls::normalize_fingerprint(fingerprint));
 }
 
+/// The pin for the server about to be used, or plain CA validation when none is remembered. For
+/// the browser host, which changes server while running: the last server's pin must not follow.
+pub fn use_remembered(fingerprint: Option<&str>) {
+    match fingerprint {
+        Some(fp) => adopt_remembered(fp),
+        None if !EXPLICIT.load(Ordering::Relaxed) => *POLICY.write().unwrap() = TlsPolicy::Ca,
+        None => {}
+    }
+}
+
 fn policy() -> TlsPolicy {
     POLICY.read().unwrap().clone()
 }
