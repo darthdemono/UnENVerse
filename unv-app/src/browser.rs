@@ -583,8 +583,7 @@ fn op_save(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
         // Only an entry this page could have been offered may be overwritten from it.
         let allowed = by_id(&all, id).is_some_and(|e| {
             fillable(e)
-                && (offered(vault, e, page)
-                    || named(vault, &all, page, &field).contains(&e))
+                && (offered(vault, e, page) || named(vault, &all, page, &field).contains(&e))
         });
         if !allowed {
             return refuse("none", "That entry cannot be changed from this page");
