@@ -36,6 +36,10 @@ h1 {
   margin: 2px 0 8px;
   overflow-wrap: anywhere;
 }
+.note {
+  color: var(--danger);
+  font-size: 12px;
+}
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
