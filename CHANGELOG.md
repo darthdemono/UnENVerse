@@ -4,6 +4,10 @@ All notable changes to UnENVerse, newest first, compiled from the development se
 
 ## Unreleased
 
+### Added
+
+- `unv import-vault proton` keeps cards, identities, SSH keys and Wi-Fi items.
+
 ### Internal
 
 - CI runs the browser extension in Chromium against the real host.
