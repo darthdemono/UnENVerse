@@ -276,9 +276,26 @@ fn cues(field: &Value, key: &str) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        // A "Sign in with X" button or heading offers another way in; it does not say this
+        // form wants X's password.
+        .filter(|t| key != "context" || !is_third_party_button(t))
         .take(8)
         .flat_map(grams)
         .collect()
+}
+
+fn is_third_party_button(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    [
+        "sign in with",
+        "sign up with",
+        "log in with",
+        "login with",
+        "register with",
+        "continue with",
+    ]
+    .iter()
+    .any(|phrase| t.contains(phrase))
 }
 
 /// The entries whose service a field names, excluding the page's own service. The words on the
@@ -539,8 +556,10 @@ fn op_submitted(vault: &Value, page: &Page, req: &Value) -> Outcome {
             offer("offer_share", lender)
         };
     }
+    // Only a service's own page may change its entry: what was typed here may be a typo, or
+    // whatever this page wants the vault to hold.
     if let Some(stale) = cued.first() {
-        return offer("offer_update", stale);
+        return offer("mismatch", stale);
     }
     if let Some(mine) = own.first() {
         if own.iter().any(|e| same(text(e, "api_key"), typed)) {
@@ -579,12 +598,8 @@ fn op_save(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
     }
     if !id.is_empty() {
         let all = entries(vault);
-        let field = req.get("field").cloned().unwrap_or(Value::Null);
-        // Only an entry this page could have been offered may be overwritten from it.
-        let allowed = by_id(&all, id).is_some_and(|e| {
-            fillable(e)
-                && (offered(vault, e, page) || named(vault, &all, page, &field).contains(&e))
-        });
+        // Only an entry of this page's own may be overwritten from it, never a borrowed one.
+        let allowed = by_id(&all, id).is_some_and(|e| fillable(e) && offered(vault, e, page));
         if !allowed {
             return refuse("none", "That entry cannot be changed from this page");
         }
@@ -770,6 +785,25 @@ mod tests {
     }
 
     #[test]
+    fn a_borrowing_page_can_never_overwrite_the_lender() {
+        let mut v = vault();
+        let r = run(
+            &mut v,
+            json!({ "op": "save", "id": "fm", "password": pw("typo"), "field": field("Last.fm password", "h") }),
+            ML,
+        );
+        assert_eq!(r.reply["error"], "none");
+        assert_eq!(v["api_keys"][0]["api_key"], pw("fm"));
+    }
+
+    #[test]
+    fn a_sign_in_with_button_does_not_make_the_password_box_theirs() {
+        let mut v = vault();
+        let f = json!({ "fid": 1, "near": ["Password"], "context": ["Sign in with Last.fm"], "hint": "p" });
+        assert_eq!(classified(&mut v, ML, f)["kind"], "own");
+    }
+
+    #[test]
     fn lending_a_password_needs_a_yes_once_and_is_then_remembered() {
         let mut v = vault();
         let ask = json!({ "op": "fill", "id": "fm", "want": "password", "field": field("Last.fm password", "lfm") });
@@ -880,7 +914,7 @@ mod tests {
         );
         assert_eq!(
             typed(&mut v, &pw("zz"), "Last.fm password", false)["action"],
-            "offer_update"
+            "mismatch"
         );
         assert_eq!(
             typed(&mut v, &pw("zz"), "Password", false)["action"],
