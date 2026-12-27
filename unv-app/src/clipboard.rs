@@ -113,7 +113,11 @@ fn run(program: &str, args: &[&str], capture: bool) -> Option<Vec<u8>> {
         .stdin(Stdio::null())
         // A clearing tool may leave a background owner behind (xclip does) that keeps its copy of a
         // pipe open for ever; only a read needs its output.
-        .stdout(if capture { Stdio::piped() } else { Stdio::null() })
+        .stdout(if capture {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::null());
     #[cfg(windows)]
     {

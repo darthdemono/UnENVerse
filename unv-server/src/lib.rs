@@ -3799,8 +3799,14 @@ pub fn build_router(state: AppState, port: u16) -> Router {
         )
         .route("/api/vault/entries", get(get_entries))
         .route("/api/vault/expiring", get(expiring))
-        .route("/api/vault/entries/{id}/history", get(entry_history_handler))
-        .route("/api/vault/entries/{id}/timeline", get(entry_timeline_handler))
+        .route(
+            "/api/vault/entries/{id}/history",
+            get(entry_history_handler),
+        )
+        .route(
+            "/api/vault/entries/{id}/timeline",
+            get(entry_timeline_handler),
+        )
         .route("/api/audit", get(audit))
         .route(
             "/api/users",
@@ -3895,7 +3901,10 @@ pub fn build_router(state: AppState, port: u16) -> Router {
         .route("/api/nodes/{id}", delete(nodes::revoke_node))
         .route("/api/nodes/{id}/pull", post(nodes::request_pull))
         .route("/api/nodes/{id}/policy", post(nodes::set_policy))
-        .route("/api/node-approvals/{aid}/{verb}", post(nodes::decide_approval))
+        .route(
+            "/api/node-approvals/{aid}/{verb}",
+            post(nodes::decide_approval),
+        )
         .route(
             "/api/node-approvers",
             get(nodes::list_approvers).post(nodes::add_approver),
@@ -3906,7 +3915,10 @@ pub fn build_router(state: AppState, port: u16) -> Router {
         )
         .route("/api/node-automation-key", get(nodes::automation_key))
         .route("/api/nodes/{id}/accept", post(nodes::accept_pull))
-        .route("/api/nodes/{id}/content/{target}", get(nodes::fetch_content))
+        .route(
+            "/api/nodes/{id}/content/{target}",
+            get(nodes::fetch_content),
+        )
         .with_state(state);
 
     Router::new()
