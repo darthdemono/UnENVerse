@@ -745,6 +745,32 @@ pub fn plan_import(
     })
 }
 
+/// The most an export inside a ZIP may expand to.
+const MAX_EXPORT: u64 = 64 * 1024 * 1024;
+
+/// The export as text. Proton Pass hands out a ZIP holding `Proton Pass/data.json`, so that is
+/// opened here rather than asking the person to unpack their passwords onto disk.
+fn export_text(vendor: &str, bytes: Vec<u8>) -> Result<String, String> {
+    use std::io::Read;
+    if vendor != "proton" || !bytes.starts_with(b"PK\x03\x04") {
+        return String::from_utf8(bytes).map_err(|_| "not a text export".to_string());
+    }
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("Corrupt ZIP: {e}"))?;
+    let Ok(file) = zip.by_name("Proton Pass/data.json") else {
+        return Err(
+            "no Proton Pass/data.json in this ZIP; an encrypted export holds data.pgp, so export \
+             again with encryption off"
+                .into(),
+        );
+    };
+    let mut text = String::new();
+    file.take(MAX_EXPORT)
+        .read_to_string(&mut text)
+        .map_err(|e| format!("Cannot read data.json: {e}"))?;
+    Ok(text)
+}
+
 /// `unv import bitwarden FILE` / `unv import onepassword FILE`.
 pub fn run(
     access: &Access,
@@ -752,8 +778,10 @@ pub fn run(
     file: &std::path::Path,
     opts: &ImportOpts<'_>,
 ) -> CliResult {
-    let raw = std::fs::read_to_string(file)
+    let bytes = std::fs::read(file)
         .map_err(|e| CliError::not_found(format!("Cannot read {}: {e}", file.display())))?;
+    let raw = export_text(vendor, bytes)
+        .map_err(|e| CliError::invalid(format!("{}: {e}", file.display())))?;
     let (doc, warnings) = source_value(vendor, &raw)
         .map_err(|e| CliError::invalid(format!("{}: {e}", file.display())))?;
 
@@ -832,4 +860,24 @@ pub fn run(
         },
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod export_text_tests {
+    #[test]
+    fn a_proton_zip_export_is_opened_and_an_encrypted_one_says_so() {
+        use std::io::Write;
+        let zipped = |name: &str| {
+            let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            w.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(b"{\"vaults\":{}}").unwrap();
+            w.finish().unwrap().into_inner()
+        };
+        let text = super::export_text("proton", zipped("Proton Pass/data.json")).unwrap();
+        assert_eq!(text, "{\"vaults\":{}}");
+        let refused = super::export_text("proton", zipped("Proton Pass/data.pgp")).unwrap_err();
+        assert!(refused.contains("encryption off"));
+        assert!(super::export_text("bitwarden", vec![0xff]).is_err());
+    }
 }
