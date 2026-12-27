@@ -14,6 +14,7 @@ pub mod backup;
 pub mod blast_cmd;
 pub mod bridge;
 pub mod browser;
+pub mod browser_secret;
 pub mod bundle_cmd;
 pub mod canary_cmd;
 pub mod catalogue_cmd;

@@ -15,7 +15,7 @@ A tracker asks for your Last.fm password, a sync tool for your Nextcloud one. Th
 - when you change the password, you are told which sites still have the old one,
 - typing a known password on a new site offers to record it, and choosing it for a new account warns you.
 
-A borrowing site can never overwrite your stored password; only the service's own page can. A second factor is never filled on another service's field. A page that imitates a site you have (`paypa1.com`, `paypal-login.com`) gets nothing, whatever its fields say.
+A borrowing site can never overwrite your stored password; only the service's own page can. With "offer to save" on for a site, it also offers to keep API keys, tokens, client secrets, webhooks, calendar feed (`.ics`) addresses, database URLs and private keys: when you save the form, leave the box, or copy a key the page shows you. Keys are filled from the popup only. A second factor is never filled on another service's field. A page that imitates a site you have (`paypa1.com`, `paypal-login.com`) gets nothing, whatever its fields say.
 
 ## What the page can see
 

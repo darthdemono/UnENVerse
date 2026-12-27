@@ -78,6 +78,11 @@ fn catalogue() -> Option<&'static vault_core::catalogue::Catalogue> {
     C.get_or_init(vault_core::catalogue::load_cached).as_ref()
 }
 
+/// The issuer and secret type a known prefix announces.
+pub(crate) fn issuer_of(secret: &str) -> Option<(String, String)> {
+    lookup(secret).map(|h| (h.issuer, h.secret_type))
+}
+
 /// Longest matching prefix across the catalogue and the compiled table. A tie
 /// goes to the catalogue, which is the newer of the two.
 fn lookup(secret: &str) -> Option<Hit> {

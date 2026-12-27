@@ -103,6 +103,43 @@ describe('capture', () => {
   });
 });
 
+describe('keys and other secrets', () => {
+  const key = 'a1b2c3d4'.repeat(4);
+  const PAGE = `
+    <form>
+      <label for="k">API key</label><input id="k" name="api_key" type="password" />
+      <label for="h">Webhook URL</label><textarea id="h"></textarea>
+      <label for="s">Search</label><input id="s" type="text" />
+      <button type="submit">Save</button>
+    </form>
+    <div><code>${key}x</code><button type="button">Copy</button></div>`;
+
+  const listen = () => {
+    document.body.innerHTML = PAGE;
+    const send = vi.fn();
+    globals.UnvCapture.install(document, send, { allowSynthetic: true });
+    return send;
+  };
+
+  it('describes key boxes as secrets and leaves other boxes alone', () => {
+    document.body.innerHTML = PAGE;
+    const found = globals.UnvPage.scan(document) as { type: string }[];
+    expect(found.map((f) => f.type)).toEqual(['secret', 'secret']);
+  });
+
+  it('sends a key when its box changes, and a shown key when it is copied', () => {
+    const send = listen();
+    const box = document.getElementById('k') as HTMLInputElement;
+    box.value = key;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ secret: true, password: key }));
+    document.querySelectorAll('button')[1].click();
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ secret: true, password: key + 'x' }),
+    );
+  });
+});
+
 describe('background', () => {
   it('takes the origin from the browser, never from the message', () => {
     const sender = { id: 'ext', frameId: 0, url: 'https://real.example/login', tab: { id: 1 } };

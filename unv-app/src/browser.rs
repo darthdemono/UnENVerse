@@ -15,6 +15,7 @@
 //! the password and a password change can list the places to update. A page that only looks like a
 //! service (`lastfm-login.com`) is refused outright.
 
+use crate::browser_secret::{asks_for_key, detect, Found};
 use crate::data::{entries, entries_mut};
 use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
@@ -130,6 +131,29 @@ fn fillable(entry: &Value) -> bool {
     allowed != Some(false)
         && (text(entry, "secretType") == "password" || allowed == Some(true))
         && !text(entry, "api_key").is_empty()
+}
+
+/// May this entry be offered to a key or token field.
+fn key_like(entry: &Value) -> bool {
+    entry.get("browser_fill").and_then(Value::as_bool) != Some(false)
+        && matches!(
+            text(entry, "secretType"),
+            "" | "api_key" | "connection_string" | "ssh_key" | "certificate"
+        )
+        && !text(entry, "api_key").is_empty()
+}
+
+fn wants_key(field: &Value) -> bool {
+    asks_for_key(&cues(field, "near"))
+}
+
+/// Keys go to fields that ask for one, passwords to every other field.
+fn usable(entry: &Value, key_field: bool) -> bool {
+    if key_field {
+        key_like(entry)
+    } else {
+        fillable(entry)
+    }
 }
 
 fn username(entry: &Value) -> &str {
@@ -306,7 +330,7 @@ fn named<'a>(vault: &Value, all: &'a [Value], page: &Page, field: &Value) -> Vec
         let hits: Vec<&Value> = all
             .iter()
             // An entry already used on this page is the page's own, whatever it is called.
-            .filter(|e| fillable(e) && !offered(vault, e, page))
+            .filter(|e| usable(e, wants_key(field)) && !offered(vault, e, page))
             .filter(|e| {
                 let names = service_names(e);
                 !names.iter().any(|n| page.names.contains(n))
@@ -332,6 +356,7 @@ fn ids(list: &[&Value]) -> Vec<String> {
 /// What one field may be offered.
 fn classify(vault: &Value, all: &[Value], page: &Page, field: &Value) -> Field {
     let hint = text(field, "hint");
+    let key = wants_key(field);
     let borrowed = named(vault, all, page, field);
     if !borrowed.is_empty() {
         return Field {
@@ -341,11 +366,11 @@ fn classify(vault: &Value, all: &[Value], page: &Page, field: &Value) -> Field {
     }
     let remembered: Vec<&Value> = all
         .iter()
-        .filter(|e| fillable(e) && is_shared(e, &page.origin, hint))
+        .filter(|e| usable(e, key) && is_shared(e, &page.origin, hint))
         .collect();
     let own: Vec<&Value> = all
         .iter()
-        .filter(|e| fillable(e) && offered(vault, e, page))
+        .filter(|e| usable(e, key) && offered(vault, e, page))
         .collect();
     // A field remembered by its hint belongs to the lender, even on a page with its own login.
     if remembered
@@ -366,7 +391,7 @@ fn classify(vault: &Value, all: &[Value], page: &Page, field: &Value) -> Field {
     }
     let suggested: Vec<&Value> = all
         .iter()
-        .filter(|e| fillable(e) && service_names(e).iter().any(|n| page.names.contains(n)))
+        .filter(|e| usable(e, key) && service_names(e).iter().any(|n| page.names.contains(n)))
         .collect();
     Field {
         kind: if suggested.is_empty() {
@@ -429,8 +454,9 @@ fn totp_seed(all: &[Value], entry: &Value) -> Option<Value> {
 }
 
 fn warning(entry: &Value, page: &Page) -> String {
+    let what = if fillable(entry) { "password" } else { "key" };
     format!(
-        "This gives your {} password to {}. Anyone running that site can use your {} account with it.",
+        "This gives your {} {what} to {}. Anyone running that site can use your {} account with it.",
         text(entry, "provider"),
         page.origin,
         text(entry, "provider"),
@@ -532,18 +558,32 @@ fn op_submitted(vault: &Value, page: &Page, req: &Value) -> Outcome {
     let field = req.get("field").cloned().unwrap_or(Value::Null);
     let hint = text(&field, "hint");
     let is_new = req.get("new").and_then(Value::as_bool) == Some(true);
+    let secret = detect(typed, &cues(&field, "near"));
+    // A field that is not a password box only ever yields a recognised secret.
+    if secret.is_none() && req.get("secret").and_then(Value::as_bool) == Some(true) {
+        return answer(json!({ "ok": true, "action": "none" }));
+    }
+    let key = secret.is_some() || wants_key(&field);
     let cued = named(vault, &all, page, &field);
     let own: Vec<&Value> = all
         .iter()
-        .filter(|e| fillable(e) && offered(vault, e, page))
+        .filter(|e| usable(e, key) && offered(vault, e, page))
+        // A new database address does not replace an API key.
+        .filter(|e| {
+            secret
+                .as_ref()
+                .is_none_or(|s| s.secret_type == "api_key" || text(e, "secretType") == s.secret_type)
+        })
         .filter(|e| user.is_empty() || username(e).eq_ignore_ascii_case(user))
         .collect();
     let matches: Vec<&Value> = all
         .iter()
-        .filter(|e| fillable(e) && same(text(e, "api_key"), typed))
+        .filter(|e| usable(e, key) && same(text(e, "api_key"), typed))
         .collect();
+    let what = secret.as_ref().map_or("password", |s| s.label);
     let offer = |action: &str, e: &Value| {
         let mut v = card(e);
+        v["what"] = json!(what);
         v["ok"] = json!(true);
         v["action"] = json!(action);
         answer(v)
@@ -580,10 +620,49 @@ fn op_submitted(vault: &Value, page: &Page, req: &Value) -> Outcome {
             lender,
         );
     }
-    let name = host_names(&page.site.host)
-        .pop()
-        .unwrap_or_else(|| page.site.host.clone());
-    answer(json!({ "ok": true, "action": "offer_save", "name": name }))
+    // Already stored somewhere the browser is not offered it from: nothing to add.
+    if all.iter().any(|e| holds(e, typed)) {
+        return answer(json!({ "ok": true, "action": "none" }));
+    }
+    let name = entry_name(page, secret.as_ref());
+    answer(json!({ "ok": true, "action": "offer_save", "name": name, "what": what }))
+}
+
+/// Whether the entry already stores this value, as its primary or as one of its fields.
+fn holds(entry: &Value, value: &str) -> bool {
+    same(text(entry, "api_key"), value)
+        || entry
+            .get("extra_vars")
+            .and_then(Value::as_array)
+            .is_some_and(|vars| vars.iter().any(|v| same(text(v, "value"), value)))
+}
+
+/// What a new entry is called: the service, and what kind of secret when it is not a password.
+fn entry_name(page: &Page, secret: Option<&Found>) -> String {
+    let service = secret.and_then(|s| s.issuer.clone()).unwrap_or_else(|| {
+        host_names(&page.site.host)
+            .pop()
+            .unwrap_or_else(|| page.site.host.clone())
+    });
+    match secret {
+        Some(s) => format!("{service} {}", s.label),
+        None => service,
+    }
+}
+
+/// Entry names must stay unambiguous for references and lookups.
+fn unused_name(all: &[Value], wanted: String) -> String {
+    let taken = |n: &str| {
+        all.iter()
+            .any(|e| text(e, "provider").eq_ignore_ascii_case(n))
+    };
+    if !taken(&wanted) {
+        return wanted;
+    }
+    (2..)
+        .map(|i| format!("{wanted} {i}"))
+        .find(|n| !taken(n))
+        .expect("a finite vault leaves a number free")
 }
 
 fn op_save(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
@@ -599,7 +678,8 @@ fn op_save(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
     if !id.is_empty() {
         let all = entries(vault);
         // Only an entry of this page's own may be overwritten from it, never a borrowed one.
-        let allowed = by_id(&all, id).is_some_and(|e| fillable(e) && offered(vault, e, page));
+        let allowed = by_id(&all, id)
+            .is_some_and(|e| (fillable(e) || key_like(e)) && offered(vault, e, page));
         if !allowed {
             return refuse("none", "That entry cannot be changed from this page");
         }
@@ -618,26 +698,35 @@ fn op_save(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
             released: None,
         };
     }
+    let field = req.get("field").cloned().unwrap_or(Value::Null);
+    // Decided here again: the extension does not get to say what type a value is.
+    let secret = detect(password, &cues(&field, "near"));
     let name = match text(req, "name").trim() {
-        "" => host_names(&page.site.host)
-            .pop()
-            .unwrap_or_else(|| page.site.host.clone()),
-        n => n.chars().take(64).collect(),
-    };
-    let site = match sites::site_value(&page.origin, Some("web"), None, "", "learned") {
-        Ok(s) => s,
-        Err(e) => return refuse("invalid", &e),
+        "" => unused_name(&entries(vault), entry_name(page, secret.as_ref())),
+        n => unused_name(&entries(vault), n.chars().take(64).collect()),
     };
     let mut entry = json!({
         "id": vault_core::new_uuid(),
         "provider": name,
-        "secretType": "password",
+        "secretType": secret.as_ref().map_or("password", |s| s.secret_type),
         "api_key": password,
         "projectIds": ["Universal"],
-        "sites": [site],
         "created_at": vault_core::iso_now(),
     });
-    if !user.is_empty() {
+    // Another service's key typed here is used by this page, not owned by it.
+    let issued_elsewhere = secret
+        .as_ref()
+        .and_then(|s| s.issuer.as_deref())
+        .is_some_and(|i| !page.names.contains(&squash(i)));
+    if issued_elsewhere {
+        share(&mut entry, &page.origin, text(&field, "hint"));
+    } else {
+        match sites::site_value(&page.origin, Some("web"), None, "", "learned") {
+            Ok(site) => entry["sites"] = json!([site]),
+            Err(e) => return refuse("invalid", &e),
+        }
+    }
+    if !user.is_empty() && secret.is_none() {
         entry["username"] = json!(user);
     }
     entries_mut(vault).push(entry);
@@ -659,7 +748,7 @@ fn op_share(vault: &mut Value, page: &Page, req: &Value) -> Outcome {
     let changed = if forget {
         unshare(entry, &page.origin)
     } else {
-        fillable(entry) && share(entry, &page.origin, hint)
+        (fillable(entry) || key_like(entry)) && share(entry, &page.origin, hint)
     };
     Outcome {
         reply: json!({ "ok": true }),
@@ -782,6 +871,37 @@ mod tests {
         let f =
             json!({ "fid": 1, "near": ["Password"], "context": ["Connect Last.fm"], "hint": "p" });
         assert_eq!(classified(&mut v, ML, f)["kind"], "borrowed");
+    }
+
+    #[test]
+    fn a_typed_key_is_saved_with_its_kind_and_then_offered_back() {
+        let mut v = vault();
+        let key = "a1b2c3d4".repeat(4);
+        let f = json!({ "fid": 1, "near": ["API key"], "hint": "api_key" });
+        let req = json!({ "op": "submitted", "password": key, "field": f, "secret": true });
+        let asked = run(&mut v, req.clone(), ML);
+        assert_eq!(asked.reply["action"], "offer_save");
+        assert_eq!(asked.reply["what"], "API key");
+        let saved = run(
+            &mut v,
+            json!({ "op": "save", "password": key, "field": f }),
+            ML,
+        );
+        assert!(saved.changed);
+        let entry = v["api_keys"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(entry["secretType"], "api_key");
+        assert_eq!(run(&mut v, req, ML).reply["action"], "none");
+        let kinds = classified(&mut v, ML, f);
+        assert_eq!(kinds["kind"], "own");
+        assert_eq!(kinds["candidates"][0]["id"], entry["id"]);
+    }
+
+    #[test]
+    fn ordinary_text_in_a_plain_box_is_never_offered() {
+        let mut v = vault();
+        let req = json!({ "op": "submitted", "password": "a1b2c3d4".repeat(4), "secret": true,
+            "field": { "near": ["Search"] } });
+        assert_eq!(run(&mut v, req, ML).reply["action"], "none");
     }
 
     #[test]

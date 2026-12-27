@@ -80,7 +80,7 @@
 
     var TITLE = {
       own: '',
-      borrowed: "Another service's password: ",
+      borrowed: "Another service's: ",
       suggested: 'Never used on this site: ',
     };
 
@@ -155,20 +155,28 @@
       box.hidden = !card;
       if (!card) return;
       var box2 = el('div', '', 'card warn');
+      var what = card.what || 'password';
       var say = {
-        offer_save: 'Save the login you just typed on ' + card.origin + '?',
+        offer_save:
+          what === 'password'
+            ? 'Save the login you just typed on ' + card.origin + '?'
+            : 'Save the ' + what + ' you just used on ' + card.origin + '?',
         offer_update:
-          'The password for ' + card.name + ' differs from the one you typed. Update it?',
+          'The ' + what + ' for ' + card.name + ' differs from the one you typed. Update it?',
         offer_share:
           'You typed your ' +
           card.name +
-          ' password on ' +
+          ' ' +
+          what +
+          ' on ' +
           card.origin +
           '. Remember that it holds it?',
         mismatch:
           'What you typed differs from your stored ' +
           card.name +
-          ' password. If it changed, update it on its own site or in the app.',
+          ' ' +
+          what +
+          '. If it changed, update it on its own site or in the app.',
         reuse_warning:
           'This new password is already your ' + card.name + ' password. Choose a different one.',
         danger:
@@ -187,7 +195,7 @@
           ['Remember', 'share'],
           ['Save as separate', 'save'],
         ],
-        mismatch: [],
+        mismatch: what === 'password' ? [] : [['Save as separate', 'save']],
         reuse_warning: [],
         danger: [],
       }[card.action];

@@ -65,7 +65,7 @@
   var KEEP_MS = 5 * 60 * 1000;
   /** Per tab: the last scan (descriptions, never values). */
   var scans = new Map();
-  /** Per tab: a typed password waiting for a yes. Memory only. */
+  /** Per tab: what was typed and is waiting for a yes, oldest first. Memory only. */
   var drafts = new Map();
 
   function originOf(url) {
@@ -188,12 +188,19 @@
   }
 
   function waiting(tabId) {
-    var p = drafts.get(tabId);
-    if (p && Date.now() - p.at > KEEP_MS) {
-      drop(tabId);
-      return null;
-    }
-    return p || null;
+    var list = (drafts.get(tabId) || []).filter(function (p) {
+      return Date.now() - p.at <= KEEP_MS;
+    });
+    if (list.length) drafts.set(tabId, list);
+    else if (drafts.has(tabId)) drop(tabId);
+    return list[0] || null;
+  }
+
+  /** Done with the oldest offer; the next one, if any, shows next time. */
+  function settle(tabId) {
+    var list = drafts.get(tabId) || [];
+    list.shift();
+    if (!list.length) drop(tabId);
   }
 
   function capture(message, sender) {
@@ -205,12 +212,17 @@
       username: String(message.username || ''),
       password: String(message.password || ''),
       new: message.new === true,
+      secret: message.secret === true,
       field: message.field,
     };
     return ask(request).then(function (answer) {
       if (!answer.ok || answer.action === 'none') return;
       var tabId = sender.tab.id;
-      drafts.set(tabId, { request: request, answer: answer, at: Date.now() });
+      var list = (drafts.get(tabId) || []).filter(function (p) {
+        return p.request.password !== request.password;
+      });
+      list.push({ request: request, answer: answer, at: Date.now() });
+      drafts.set(tabId, list.slice(-5));
       badge(tabId, answer.action === 'danger' ? '!!' : '!');
       setTimeout(function () {
         waiting(tabId);
@@ -234,7 +246,7 @@
     return activeTab().then(function (tab) {
       var p = waiting(tab.id);
       if (!p || choice === 'dismiss') {
-        drop(tab.id);
+        settle(tab.id);
         return { ok: true };
       }
       var r = p.request;
@@ -250,7 +262,7 @@
               id: choice === 'update' ? p.answer.id : undefined,
             };
       return ask(message).then(function (answer) {
-        if (answer.ok) drop(tab.id);
+        if (answer.ok) settle(tab.id);
         return answer;
       });
     });
@@ -334,7 +346,8 @@
   function shortcut() {
     return scanTab().then(function (page) {
       var fields = (page.fields || []).filter(function (f) {
-        return f.kind !== 'none';
+        // Keys are filled from the popup only, never by a keypress.
+        return f.kind !== 'none' && f.type !== 'secret';
       });
       var sure =
         page.ok &&

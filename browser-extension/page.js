@@ -109,9 +109,24 @@
     );
   }
 
+  var KEY_WORDS =
+    /api.?(key|token|secret)|access.?(key|token)|secret|token|webhook|private.?key|connection.?string|database.?url|ical|calendar.?(url|address|feed|link)|\.ics/i;
+
+  /** A box that asks for a key, token or secret address rather than a login. */
+  function isSecret(el) {
+    var tag = el.tagName;
+    if (tag !== 'TEXTAREA' && !isText(el) && ['password', 'url'].indexOf(el.type) < 0) return false;
+    var words = near(el).join(' ');
+    return KEY_WORDS.test(words) && !/csrf|captcha/i.test(words) && !isOtp(el);
+  }
+
   function scan(doc) {
     doc = doc || document;
-    var inputs = Array.prototype.filter.call(doc.querySelectorAll('input'), visible);
+    var boxes = Array.prototype.filter.call(doc.querySelectorAll('input,textarea'), visible);
+    var secrets = boxes.filter(isSecret);
+    var inputs = boxes.filter(function (el) {
+      return el.tagName === 'INPUT' && secrets.indexOf(el) < 0;
+    });
     var out = [];
     var paired = [];
     inputs.forEach(function (el, i) {
@@ -139,6 +154,9 @@
       if (isOtp(el)) out.push(describe(el, 'otp'));
       else if (!hasPassword && isText(el) && isUser(el)) out.push(describe(el, 'username'));
     });
+    secrets.forEach(function (el) {
+      out.push(describe(el, 'secret'));
+    });
     return out;
   }
 
@@ -154,7 +172,8 @@
     var el = element(id);
     // The tab may have moved to another site since the value was asked for.
     if (location.origin !== expectedOrigin || !el || !visible(el)) return false;
-    var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
+    var setter = Object.getOwnPropertyDescriptor(proto.prototype, 'value').set;
     el.focus();
     setter.call(el, value);
     el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -162,5 +181,5 @@
     return true;
   }
 
-  root.UnvPage = { scan: scan, fill: fill, element: element };
+  root.UnvPage = { scan: scan, fill: fill, element: element, describe: describe };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
