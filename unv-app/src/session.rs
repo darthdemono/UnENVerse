@@ -20,6 +20,23 @@ use crate::error::{CliError, CliResult};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+/// Which vault the browser host was told to use: empty for this computer, else a server URL.
+/// `None` until someone chooses in the popup.
+pub fn browser_choice() -> Option<String> {
+    let raw = std::fs::read_to_string(state_file("browser.json")).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    v.get("server")?.as_str().map(str::to_string)
+}
+
+pub fn set_browser_choice(server: &str) -> CliResult {
+    let path = state_file("browser.json");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| CliError::from(e.to_string()))?;
+    }
+    vault_core::write_private(&path, json!({ "server": server }).to_string().as_bytes())
+        .map_err(|e| CliError::from(format!("Cannot write {}: {e}", path.display())))
+}
+
 /// Where cached sessions live.
 ///
 /// `$XDG_STATE_HOME/unv/` on Unix, `%LOCALAPPDATA%\unv\` on Windows. The

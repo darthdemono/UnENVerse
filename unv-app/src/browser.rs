@@ -879,6 +879,8 @@ fn health(all: &[Value], entry: &Value) -> Option<String> {
 fn op_search(vault: &Value, req: &Value) -> Outcome {
     let query = text(req, "query").to_lowercase();
     let page = page(req);
+    // The popup's item list asks for everything; a plain empty search stays this site only.
+    let everything = req.get("all").and_then(Value::as_bool) == Some(true);
     let all = entries(vault);
     let mut hits: Vec<(bool, &Value)> = all
         .iter()
@@ -900,7 +902,7 @@ fn op_search(vault: &Value, req: &Value) -> Outcome {
         })
         .map(|e| (page.as_ref().is_some_and(|p| offered(vault, e, p)), e))
         // With nothing typed, only what belongs to this site is shown.
-        .filter(|(here, _)| *here || !query.trim().is_empty())
+        .filter(|(here, _)| *here || everything || !query.trim().is_empty())
         .collect();
     hits.sort_by_key(|(here, e)| (!here, text(e, "provider").to_lowercase()));
     let cards: Vec<Value> = hits

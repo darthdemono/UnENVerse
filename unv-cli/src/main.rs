@@ -3373,12 +3373,25 @@ fn run(cli: &Cli) -> CliResult {
         Commands::Guard {
             cmd: GuardCmd::Host,
         } => {
-            return unv_app::guard_host::run(server.as_deref(), || {
+            return unv_app::guard_host::run(server.as_deref(), |chosen| {
+                // Credentials given for the installed server are never sent to another one.
+                let same = chosen == server.as_deref();
                 // Read on every request, so a new `unv login` counts without restarting anything.
-                let session = server
-                    .as_deref()
-                    .and_then(|url| session::load(url, cli.as_user.as_deref()));
-                host_access(&auth, session.as_deref())
+                let session = chosen
+                    .and_then(|url| session::load(url, cli.as_user.as_deref().filter(|_| same)));
+                host_access(
+                    &AuthOpts {
+                        server: chosen,
+                        password: auth.password.filter(|_| same),
+                        user: auth.user.filter(|_| same),
+                        token: auth.token.filter(|_| same),
+                        session_token: None,
+                        totp: auth.totp.filter(|_| same),
+                        init: false,
+                        bridge: unv_app::access::Bridge::Off,
+                    },
+                    session.as_deref(),
+                )
             });
         }
         // Writes files in the home directory only, so no password is asked for.
@@ -3455,7 +3468,9 @@ fn host_access(auth: &AuthOpts<'_>, session: Option<&str>) -> unv_app::error::Cl
     let given = auth.password.is_some() || (auth.server.is_some() && auth.token.is_some());
     if !given && session.is_none() {
         return Err(unv_app::error::CliError::unavailable(match auth.server {
-            Some(s) => format!("Not signed in to {s}. In a terminal: unv login --server {s}"),
+            Some(s) => format!(
+                "Not signed in to {s}. Press the vault name to sign in, or run: unv login --server {s}"
+            ),
             None => {
                 "The vault is locked. Unlock the desktop app and allow the browser extension".into()
             }
